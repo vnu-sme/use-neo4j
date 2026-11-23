@@ -51,6 +51,7 @@ record association_end =
   end_role    :: role_name
   end_mult    :: multiplicity
   end_ordered :: bool
+  end_unique  :: bool
 
 record association_decl =
   assoc_key   :: assoc_name
@@ -182,6 +183,7 @@ record slot_instance =
   slot_values :: "uml_value list"
 
 record link_instance =
+  link_id    :: string
   link_assoc :: assoc_name
   link_left  :: oid
   link_right :: oid
@@ -263,6 +265,15 @@ definition association_multiplicities_hold ::
              (end_mult (assoc_left a))
              (count_left_sources S a (obj_id ob))))"
 
+definition association_unique_ends_hold ::
+  "'e class_model \<Rightarrow> snapshot \<Rightarrow> bool" where
+  "association_unique_ends_hold M S \<longleftrightarrow>
+     (\<forall>a\<in>model_associations M.
+        (end_unique (assoc_left a) \<or> end_unique (assoc_right a)) \<longrightarrow>
+        unique_by
+          (\<lambda>l. (link_assoc l, link_left l, link_right l))
+          {l\<in>snap_links S. link_assoc l = assoc_key a})"
+
 definition snapshot_conforms ::
   "'e class_model \<Rightarrow> snapshot \<Rightarrow> bool" where
   "snapshot_conforms M S \<longleftrightarrow>
@@ -270,6 +281,7 @@ definition snapshot_conforms ::
      finite (snap_slots S) \<and>
      finite (snap_links S) \<and>
      unique_by obj_id (snap_objects S) \<and>
+     unique_by link_id (snap_links S) \<and>
      (\<forall>ob\<in>snap_objects S.
         obj_class ob \<in> class_names M \<and>
         \<not> is_abstract_class M (obj_class ob)) \<and>
@@ -277,11 +289,22 @@ definition snapshot_conforms ::
      (\<forall>sl\<in>snap_slots S. slot_wf M S sl) \<and>
      all_required_slots_present M S \<and>
      (\<forall>l\<in>snap_links S. link_wf M S l) \<and>
-     association_multiplicities_hold M S"
+     association_multiplicities_hold M S \<and>
+     association_unique_ends_hold M S"
 
 lemma snapshot_conforms_unique_object_ids:
   assumes "snapshot_conforms M S"
   shows "unique_by obj_id (snap_objects S)"
+  using assms unfolding snapshot_conforms_def by blast
+
+lemma snapshot_conforms_unique_link_ids:
+  assumes "snapshot_conforms M S"
+  shows "unique_by link_id (snap_links S)"
+  using assms unfolding snapshot_conforms_def by blast
+
+lemma snapshot_conforms_association_unique_ends:
+  assumes "snapshot_conforms M S"
+  shows "association_unique_ends_hold M S"
   using assms unfolding snapshot_conforms_def by blast
 
 lemma snapshot_conforms_finite_objects:

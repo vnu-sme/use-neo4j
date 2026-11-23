@@ -80,7 +80,9 @@ fun resolve_expr :: "ocl_model \<Rightarrow> cname \<Rightarrow> type_env \<Righ
           (let n = resolved_navigation M c r
            in if upper_is_one (nav_target_mult n)
               then CNavOne (resolve_expr M C \<Gamma> e) n
-              else CNavMany CKSet (resolve_expr M C \<Gamma> e) n)
+              else CNavMany
+                     (if nav_target_unique n then CKSet else CKBag)
+                     (resolve_expr M C \<Gamma> e) n)
       | _ \<Rightarrow> CNavMany CKSet (resolve_expr M C \<Gamma> e)
                            (resolved_navigation M C r))"
 | "resolve_expr M C \<Gamma> (OAllInstances c) = CScan c"
@@ -94,6 +96,14 @@ fun resolve_expr :: "ocl_model \<Rightarrow> cname \<Rightarrow> type_env \<Righ
       | Some (OTBag t) \<Rightarrow> CSelect (resolve_expr M C \<Gamma> src) x
                                   (resolve_expr M C ((x,t)#\<Gamma>) body)
       | _ \<Rightarrow> CSelect (resolve_expr M C \<Gamma> src) x (resolve_expr M C \<Gamma> body))"
+| "resolve_expr M C \<Gamma> (OReject src x body) =
+     (case infer_type M C \<Gamma> src of
+        Some (OTSet t) \<Rightarrow> CSelect (resolve_expr M C \<Gamma> src) x
+          (CBinary BNeq (resolve_expr M C ((x,t)#\<Gamma>) body) (CBool True))
+      | Some (OTBag t) \<Rightarrow> CSelect (resolve_expr M C \<Gamma> src) x
+          (CBinary BNeq (resolve_expr M C ((x,t)#\<Gamma>) body) (CBool True))
+      | _ \<Rightarrow> CSelect (resolve_expr M C \<Gamma> src) x
+          (CBinary BNeq (resolve_expr M C \<Gamma> body) (CBool True)))"
 | "resolve_expr M C \<Gamma> (OCollect src x body) =
      (case infer_type M C \<Gamma> src of
         Some (OTSet t) \<Rightarrow> CCollect (resolve_expr M C \<Gamma> src) x

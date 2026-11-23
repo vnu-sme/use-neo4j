@@ -34,10 +34,11 @@ datatype ocl_unop =
   | USum
 
 datatype ocl_binop =
-    BAnd | BOr | BImplies
+    BAnd | BOr | BXor | BImplies
   | BEq | BNeq
+  | BCount | BIncludes | BExcludes
   | BLt | BLe | BGt | BGe
-  | BAdd | BSub | BMul
+  | BAdd | BSub | BMul | BIntDiv | BIntMod
 
 datatype ocl_expr =
     OBool bool
@@ -54,6 +55,7 @@ datatype ocl_expr =
   | OUnary ocl_unop ocl_expr
   | OBinary ocl_binop ocl_expr ocl_expr
   | OSelect ocl_expr vname ocl_expr
+  | OReject ocl_expr vname ocl_expr
   | OCollect ocl_expr vname ocl_expr
   | OForAll ocl_expr vname ocl_expr
   | OExists ocl_expr vname ocl_expr
@@ -99,9 +101,10 @@ fun upper_is_one :: "multiplicity \<Rightarrow> bool" where
         Finite u \<Rightarrow> u \<le> 1
       | Unlimited \<Rightarrow> False)"
 
-fun navigation_result_type :: "cname \<Rightarrow> multiplicity \<Rightarrow> ocl_type" where
-  "navigation_result_type c m =
-     (if upper_is_one m then OTObject c else OTSet (OTObject c))"
+fun navigation_result_type :: "cname \<Rightarrow> multiplicity \<Rightarrow> bool \<Rightarrow> ocl_type" where
+  "navigation_result_type c m unique =
+     (if upper_is_one m then OTObject c
+      else if unique then OTSet (OTObject c) else OTBag (OTObject c))"
 
 
 section \<open>Environment lookup\<close>
@@ -143,6 +146,8 @@ record nav_ref =
   nav_source_class :: cname
   nav_target_class :: cname
   nav_target_mult  :: multiplicity
+  nav_target_unique :: bool
+  nav_target_ordered :: bool
   nav_direction    :: logical_nav_direction
 
 text \<open>
@@ -182,6 +187,8 @@ definition resolved_navigation ::
                nav_source_class = end_class (assoc_left a),
                nav_target_class = end_class (assoc_right a),
                nav_target_mult = end_mult (assoc_right a),
+               nav_target_unique = end_unique (assoc_right a),
+               nav_target_ordered = end_ordered (assoc_right a),
                nav_direction = LeftToRight \<rparr>
          | RightToLeft \<Rightarrow>
              \<lparr> nav_assoc_key = assoc_key a,
@@ -189,6 +196,8 @@ definition resolved_navigation ::
                nav_source_class = end_class (assoc_right a),
                nav_target_class = end_class (assoc_left a),
                nav_target_mult = end_mult (assoc_left a),
+               nav_target_unique = end_unique (assoc_left a),
+               nav_target_ordered = end_ordered (assoc_left a),
                nav_direction = RightToLeft \<rparr>)"
 
 
@@ -261,7 +270,8 @@ fun infer_type :: "ocl_model \<Rightarrow> cname \<Rightarrow> type_env \<Righta
           (if navigation_resolves M c r then
              (let n = resolved_navigation M c r
               in Some (navigation_result_type
-                         (nav_target_class n) (nav_target_mult n)))
+                         (nav_target_class n) (nav_target_mult n)
+                         (nav_target_unique n)))
            else None)
       | _ \<Rightarrow> None)"
 | "infer_type M C \<Gamma> (OAllInstances c) =
@@ -291,18 +301,40 @@ fun infer_type :: "ocl_model \<Rightarrow> cname \<Rightarrow> type_env \<Righta
           (case op of
              BAnd \<Rightarrow> if ta=OTBool \<and> tb=OTBool then Some OTBool else None
            | BOr \<Rightarrow> if ta=OTBool \<and> tb=OTBool then Some OTBool else None
+           | BXor \<Rightarrow> if ta=OTBool \<and> tb=OTBool then Some OTBool else None
            | BImplies \<Rightarrow> if ta=OTBool \<and> tb=OTBool then Some OTBool else None
            | BEq \<Rightarrow> if ta=tb \<or> (is_numeric_type ta \<and> is_numeric_type tb) then Some OTBool else None
            | BNeq \<Rightarrow> if ta=tb \<or> (is_numeric_type ta \<and> is_numeric_type tb) then Some OTBool else None
+           | BCount \<Rightarrow>
+               (case collection_element_type ta of
+                  Some t \<Rightarrow> if t=tb then Some OTInt else None
+                | None \<Rightarrow> None)
+           | BIncludes \<Rightarrow>
+               (case collection_element_type ta of
+                  Some t \<Rightarrow> if t=tb then Some OTBool else None
+                | None \<Rightarrow> None)
+           | BExcludes \<Rightarrow>
+               (case collection_element_type ta of
+                  Some t \<Rightarrow> if t=tb then Some OTBool else None
+                | None \<Rightarrow> None)
            | BLt \<Rightarrow> if numeric_result ta tb \<noteq> None \<or> (ta=OTString \<and> tb=OTString) then Some OTBool else None
            | BLe \<Rightarrow> if numeric_result ta tb \<noteq> None \<or> (ta=OTString \<and> tb=OTString) then Some OTBool else None
            | BGt \<Rightarrow> if numeric_result ta tb \<noteq> None \<or> (ta=OTString \<and> tb=OTString) then Some OTBool else None
            | BGe \<Rightarrow> if numeric_result ta tb \<noteq> None \<or> (ta=OTString \<and> tb=OTString) then Some OTBool else None
            | BAdd \<Rightarrow> numeric_result ta tb
            | BSub \<Rightarrow> numeric_result ta tb
-           | BMul \<Rightarrow> numeric_result ta tb)
+           | BMul \<Rightarrow> numeric_result ta tb
+           | BIntDiv \<Rightarrow> if ta=OTInt \<and> tb=OTInt then Some OTInt else None
+           | BIntMod \<Rightarrow> if ta=OTInt \<and> tb=OTInt then Some OTInt else None)
       | _ \<Rightarrow> None)"
 | "infer_type M C \<Gamma> (OSelect src x body) =
+     (case infer_type M C \<Gamma> src of
+        Some (OTSet t) \<Rightarrow>
+          (if infer_type M C ((x,t)#\<Gamma>) body = Some OTBool then Some (OTSet t) else None)
+      | Some (OTBag t) \<Rightarrow>
+          (if infer_type M C ((x,t)#\<Gamma>) body = Some OTBool then Some (OTBag t) else None)
+      | _ \<Rightarrow> None)"
+| "infer_type M C \<Gamma> (OReject src x body) =
      (case infer_type M C \<Gamma> src of
         Some (OTSet t) \<Rightarrow>
           (if infer_type M C ((x,t)#\<Gamma>) body = Some OTBool then Some (OTSet t) else None)
@@ -373,7 +405,13 @@ fun supported_expr ::
        | Some OTReal \<Rightarrow> True
        | Some OTString \<Rightarrow> True
        | _ \<Rightarrow> False))"
-| "supported_expr M C \<Gamma> (ONav e r) = supported_expr M C \<Gamma> e"
+| "supported_expr M C \<Gamma> (ONav e r) =
+     (supported_expr M C \<Gamma> e \<and>
+      (case infer_type M C \<Gamma> e of
+         Some (OTObject c) \<Rightarrow>
+           navigation_resolves M c r \<and>
+           \<not> nav_target_ordered (resolved_navigation M c r)
+       | _ \<Rightarrow> False))"
 | "supported_expr M C \<Gamma> (OAllInstances c) = True"
 | "supported_expr M C \<Gamma> (OUnary op e) =
      (supported_expr M C \<Gamma> e \<and>
@@ -399,8 +437,18 @@ fun supported_expr ::
        | BAdd \<Rightarrow> numeric_operands M C \<Gamma> a b
        | BSub \<Rightarrow> numeric_operands M C \<Gamma> a b
        | BMul \<Rightarrow> numeric_operands M C \<Gamma> a b
+       | BIntDiv \<Rightarrow> infer_type M C \<Gamma> a = Some OTInt \<and>
+                        infer_type M C \<Gamma> b = Some OTInt
+       | BIntMod \<Rightarrow> infer_type M C \<Gamma> a = Some OTInt \<and>
+                        infer_type M C \<Gamma> b = Some OTInt
        | _ \<Rightarrow> True))"
 | "supported_expr M C \<Gamma> (OSelect src x body) =
+     (supported_expr M C \<Gamma> src \<and>
+      (case infer_type M C \<Gamma> src of
+         Some (OTSet t) \<Rightarrow> supported_expr M C ((x,t)#\<Gamma>) body
+       | Some (OTBag t) \<Rightarrow> supported_expr M C ((x,t)#\<Gamma>) body
+       | _ \<Rightarrow> False))"
+| "supported_expr M C \<Gamma> (OReject src x body) =
      (supported_expr M C \<Gamma> src \<and>
       (case infer_type M C \<Gamma> src of
          Some (OTSet t) \<Rightarrow> supported_expr M C ((x,t)#\<Gamma>) body

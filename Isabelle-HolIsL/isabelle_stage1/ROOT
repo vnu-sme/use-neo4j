@@ -9,5 +9,9 @@ session UML_OCL_Graph_Verification = HOL +
     Cypher
     Compile
     Semantics
+    OclSourceSemantics
     Adequacy
+    OclSourceCorrectness
+    CypherSemantics
     Example
+    OclSourceExamples

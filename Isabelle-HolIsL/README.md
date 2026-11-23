@@ -30,3 +30,10 @@ isabelle jedit -d isabelle_stage1 \
 
 The main session declaration is `isabelle_stage1/ROOT`; the final abstract
 correctness theorem is `transformation_correct` in `Adequacy.thy`.
+
+The current worktree uses the USE core semantic profile described in
+[`isabelle_stage1/README.md`](isabelle_stage1/README.md#use-core-semantic-profile).
+Direct source and target AST evaluation are defined by `eval_ocl` and
+`eval_cy_expr`. The session includes their preservation proofs and regression
+examples for undefined iterator predicates and Set/Bag navigation. Cypher text
+generation and the executable parser pipeline are outside this worktree.

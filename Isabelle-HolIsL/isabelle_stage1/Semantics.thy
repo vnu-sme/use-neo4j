@@ -79,6 +79,43 @@ definition sem_num_arith ::
                | _ \<Rightarrow> SUndefined))"
 
 text \<open>
+  USE's Integer div truncates the quotient toward zero.  Isabelle's signed
+  div/mod use a different rounding convention for negative operands, so the
+  OCL quotient and remainder are defined explicitly.  Evaluation below guards
+  a zero divisor before calling either function.
+\<close>
+
+definition ocl_int_quot :: "int \<Rightarrow> int \<Rightarrow> int" where
+  "ocl_int_quot a b =
+     (if (a < 0) \<noteq> (b < 0) then - (abs a div abs b)
+      else abs a div abs b)"
+
+definition ocl_int_rem :: "int \<Rightarrow> int \<Rightarrow> int" where
+  "ocl_int_rem a b = a - b * ocl_int_quot a b"
+
+lemma ocl_int_signed_examples:
+  "ocl_int_quot (-5) 2 = -2 \<and>
+   ocl_int_rem (-5) 2 = -1 \<and>
+   ocl_int_quot 5 (-2) = -2 \<and>
+   ocl_int_rem 5 (-2) = 1"
+  by (simp add: ocl_int_quot_def ocl_int_rem_def)
+
+definition sem_equal :: "sem_value \<Rightarrow> sem_value \<Rightarrow> bool" where
+  "sem_equal a b =
+     (case (a,b) of
+        (SUndefined, SUndefined) \<Rightarrow> True
+      | (SUndefined, _) \<Rightarrow> False
+      | (_, SUndefined) \<Rightarrow> False
+      | (SInt x, SReal y) \<Rightarrow> (of_int x = y)
+      | (SReal x, SInt y) \<Rightarrow> (x = of_int y)
+      | (SCollection xs, SCollection ys) \<Rightarrow>
+          (\<forall>v. count_list xs v = count_list ys v)
+      | _ \<Rightarrow> (a = b))"
+
+definition sem_occurrences :: "sem_value list \<Rightarrow> sem_value \<Rightarrow> nat" where
+  "sem_occurrences xs v = length (filter (\<lambda>x. sem_equal x v) xs)"
+
+text \<open>
   Boolean connectives use three-valued dominance: False dominates conjunction,
   True dominates disjunction, and a False antecedent or True consequent makes
   implication True.  Equality follows USE's total equality on the single
@@ -98,28 +135,27 @@ primrec sem_binary :: "ocl_binop \<Rightarrow> sem_value \<Rightarrow> sem_value
       | (_, SBool True) \<Rightarrow> SBool True
       | (SBool False, SBool False) \<Rightarrow> SBool False
       | _ \<Rightarrow> SUndefined)"
+| "sem_binary BXor a b =
+     (case (a,b) of
+        (SBool x, SBool y) \<Rightarrow> SBool (x \<noteq> y)
+      | _ \<Rightarrow> SUndefined)"
 | "sem_binary BImplies a b =
      (case (a,b) of
         (SBool False, _) \<Rightarrow> SBool True
       | (_, SBool True) \<Rightarrow> SBool True
       | (SBool True, SBool False) \<Rightarrow> SBool False
       | _ \<Rightarrow> SUndefined)"
-| "sem_binary BEq a b =
-     (case (a,b) of
-        (SUndefined, SUndefined) \<Rightarrow> SBool True
-      | (SUndefined, _) \<Rightarrow> SBool False
-      | (_, SUndefined) \<Rightarrow> SBool False
-      | (SInt x, SReal y) \<Rightarrow> SBool (of_int x = y)
-      | (SReal x, SInt y) \<Rightarrow> SBool (x = of_int y)
-      | _ \<Rightarrow> SBool (a = b))"
-| "sem_binary BNeq a b =
-     (case (a,b) of
-        (SUndefined, SUndefined) \<Rightarrow> SBool False
-      | (SUndefined, _) \<Rightarrow> SBool True
-      | (_, SUndefined) \<Rightarrow> SBool True
-      | (SInt x, SReal y) \<Rightarrow> SBool (of_int x \<noteq> y)
-      | (SReal x, SInt y) \<Rightarrow> SBool (x \<noteq> of_int y)
-      | _ \<Rightarrow> SBool (a \<noteq> b))"
+| "sem_binary BEq a b = SBool (sem_equal a b)"
+| "sem_binary BNeq a b = SBool (\<not> sem_equal a b)"
+| "sem_binary BCount a b =
+     (case a of SCollection xs \<Rightarrow> SInt (int (sem_occurrences xs b))
+      | _ \<Rightarrow> SInt 0)"
+| "sem_binary BIncludes a b =
+     (case a of SCollection xs \<Rightarrow> SBool (sem_occurrences xs b > 0)
+      | _ \<Rightarrow> SBool False)"
+| "sem_binary BExcludes a b =
+     (case a of SCollection xs \<Rightarrow> SBool (sem_occurrences xs b = 0)
+      | _ \<Rightarrow> SBool False)"
 | "sem_binary BLt a b =
      sem_num_compare (\<lambda>x y. x < y) a b"
 | "sem_binary BLe a b =
@@ -134,6 +170,16 @@ primrec sem_binary :: "ocl_binop \<Rightarrow> sem_value \<Rightarrow> sem_value
      sem_num_arith (\<lambda>x y. x - y) (\<lambda>x y. x - y) a b"
 | "sem_binary BMul a b =
      sem_num_arith (\<lambda>x y. x * y) (\<lambda>x y. x * y) a b"
+| "sem_binary BIntDiv a b =
+     (case (a,b) of
+        (SInt x, SInt y) \<Rightarrow>
+          if y = 0 then SUndefined else SInt (ocl_int_quot x y)
+      | _ \<Rightarrow> SUndefined)"
+| "sem_binary BIntMod a b =
+     (case (a,b) of
+        (SInt x, SInt y) \<Rightarrow>
+          if y = 0 then SUndefined else SInt (ocl_int_rem x y)
+      | _ \<Rightarrow> SUndefined)"
 
 lemma real_arithmetic:
   "sem_binary BAdd (SReal 2) (SReal 3) = SReal 5"
@@ -145,7 +191,7 @@ lemma mixed_arithmetic:
 
 lemma mixed_numeric_equality:
   "sem_binary BEq (SInt 2) (SReal 2) = SBool True"
-  by simp
+  by (simp add: sem_equal_def)
 
 lemma undefined_equality:
   "sem_binary BEq SUndefined SUndefined = SBool True"
@@ -154,7 +200,38 @@ lemma undefined_equality:
   "sem_binary BNeq SUndefined SUndefined = SBool False"
   "sem_binary BNeq SUndefined (SInt n) = SBool True"
   "sem_binary BNeq (SInt n) SUndefined = SBool True"
+  by (simp_all add: sem_equal_def)
+
+lemma xor_undefined_and_defined:
+  "sem_binary BXor SUndefined (SBool False) = SUndefined"
+  "sem_binary BXor (SBool True) SUndefined = SUndefined"
+  "sem_binary BXor (SBool True) (SBool False) = SBool True"
+  "sem_binary BXor (SBool True) (SBool True) = SBool False"
   by simp_all
+
+lemma collection_equality_by_multiplicity:
+  "sem_binary BEq (SCollection xs) (SCollection ys) =
+   SBool (\<forall>v. count_list xs v = count_list ys v)"
+  "sem_binary BNeq (SCollection xs) (SCollection ys) =
+   SBool (\<exists>v. count_list xs v \<noteq> count_list ys v)"
+  by (simp_all add: sem_equal_def)
+
+lemma distinct_count_list:
+  assumes "distinct xs"
+  shows "count_list xs v = (if v \<in> set xs then 1 else 0)"
+  using assms by (induction xs) auto
+
+lemma set_collection_equality:
+  assumes "distinct xs" "distinct ys"
+  shows "sem_binary BEq (SCollection xs) (SCollection ys) =
+         SBool (set xs = set ys)"
+  using assms distinct_count_list[OF assms(1)] distinct_count_list[OF assms(2)]
+  by (auto simp: sem_equal_def)
+
+lemma bag_equality_counts_duplicates:
+  "sem_binary BEq (SCollection [SObject x, SObject x])
+                 (SCollection [SObject x]) = SBool False"
+  by (simp add: sem_equal_def)
 
 lemma mixed_numeric_order:
   "sem_binary BLt (SInt 2) (SReal 3) = SBool True"
@@ -165,26 +242,97 @@ fun sem_select :: "sem_value list \<Rightarrow> (sem_value \<Rightarrow> sem_val
 | "sem_select (x#xs) f =
      (if f x = SBool True then x # sem_select xs f else sem_select xs f)"
 
+lemma sem_select_filter:
+  "sem_select xs f = filter (\<lambda>v. f v = SBool True) xs"
+  by (induction xs) simp_all
+
+lemma sem_select_preserves_set_distinctness:
+  assumes "distinct xs"
+  shows "distinct (sem_select xs f)"
+  using assms by (simp add: sem_select_filter)
+
 text \<open>
-  Quantified folds are order independent with respect to undefined predicate
-  results: a decisive False for forAll or True for exists dominates undefined.
+  Reject keeps an occurrence exactly when its predicate is not True.  This
+  includes an undefined predicate, as in the USE iterator semantics.  A list
+  retains the occurrences of a Bag, while distinct lists represent Sets.
+\<close>
+
+definition sem_reject ::
+  "sem_value list \<Rightarrow> (sem_value \<Rightarrow> sem_value) \<Rightarrow> sem_value list" where
+  "sem_reject xs f = filter (\<lambda>v. f v \<noteq> SBool True) xs"
+
+lemma reject_predicate_as_inequality:
+  "sem_binary BNeq v (SBool True) = SBool (v \<noteq> SBool True)"
+  by (cases v) (simp_all add: sem_equal_def)
+
+lemma sem_reject_desugaring:
+  "sem_select xs (\<lambda>v. sem_binary BNeq (f v) (SBool True)) =
+   sem_reject xs f"
+  by (simp only: sem_reject_def sem_select_filter reject_predicate_as_inequality;
+      simp)
+
+lemma sem_reject_undefined_predicate:
+  "sem_reject [v] (\<lambda>_. SUndefined) = [v]"
+  by (simp add: sem_reject_def)
+
+lemma sem_reject_bag_multiplicity:
+  "count_list (sem_reject xs f) v =
+   (if f v \<noteq> SBool True then count_list xs v else 0)"
+  by (induction xs) (auto simp: sem_reject_def)
+
+lemma sem_reject_preserves_set_distinctness:
+  assumes "distinct xs"
+  shows "distinct (sem_reject xs f)"
+  using assms by (simp add: sem_reject_def)
+
+text \<open>
+  USE evaluates an undefined iterator predicate as False. Therefore exists
+  succeeds exactly when some predicate is True, while forAll succeeds exactly
+  when every predicate is True. An undefined collection still evaluates to
+  SUndefined in eval_core and eval_query below.
 \<close>
 
 fun sem_forall :: "sem_value list \<Rightarrow> (sem_value \<Rightarrow> sem_value) \<Rightarrow> sem_value" where
   "sem_forall [] f = SBool True"
 | "sem_forall (x#xs) f =
      (if f x = SBool True then sem_forall xs f
-      else if f x = SBool False then SBool False
-      else if sem_forall xs f = SBool False then SBool False
-      else SUndefined)"
+      else SBool False)"
 
 fun sem_exists :: "sem_value list \<Rightarrow> (sem_value \<Rightarrow> sem_value) \<Rightarrow> sem_value" where
   "sem_exists [] f = SBool False"
 | "sem_exists (x#xs) f =
      (if f x = SBool True then SBool True
-      else if f x = SBool False then sem_exists xs f
-      else if sem_exists xs f = SBool True then SBool True
-      else SUndefined)"
+      else sem_exists xs f)"
+
+lemma sem_forall_undefined_predicate:
+  "sem_forall [x] (\<lambda>_. SUndefined) = SBool False"
+  by simp
+
+lemma sem_exists_undefined_predicate:
+  "sem_exists [x] (\<lambda>_. SUndefined) = SBool False"
+  by simp
+
+text \<open>USE-OCL2CYPHER-2026-11: predicate completion is observable,
+  including under Boolean negation. These equations are over the formal
+  list evaluator, not a refinement theorem for the Java implementation.\<close>
+
+lemma use_exists_observation_contract:
+  "sem_exists xs f = SBool (\<exists>x\<in>set xs. f x = SBool True)"
+  by (induction xs) auto
+
+lemma use_forall_observation_contract:
+  "sem_forall xs f = SBool (\<forall>x\<in>set xs. f x = SBool True)"
+  by (induction xs) auto
+
+lemma use_bottom_collection_observation_contract:
+  "sem_binary BCount SUndefined v = SInt 0"
+  "sem_binary BIncludes SUndefined v = SBool False"
+  "sem_binary BExcludes SUndefined v = SBool False"
+  by simp_all
+
+lemma use_negated_undefined_exists:
+  "sem_unary UNot (sem_exists [x] (\<lambda>_. SUndefined)) = SBool True"
+  by simp
 
 section \<open>Independent Core and graph-query evaluators\<close>
 
@@ -197,7 +345,7 @@ text \<open>
 
 primrec eval_core ::
   "(oid \<Rightarrow> cname \<times> aname \<Rightarrow> sem_value) \<Rightarrow>
-   (oid \<Rightarrow> nav_ref \<Rightarrow> sem_value list) \<Rightarrow>
+    (oid \<Rightarrow> nav_ref \<Rightarrow> collection_kind \<Rightarrow> sem_value list) \<Rightarrow>
    (cname \<Rightarrow> sem_value list) \<Rightarrow>
    oid \<Rightarrow> sem_env \<Rightarrow> core_expr \<Rightarrow> sem_value" where
   "eval_core A N X s \<rho> (CBool b) = SBool b"
@@ -217,11 +365,11 @@ primrec eval_core ::
      (case eval_core A N X s \<rho> e of SObject i \<Rightarrow> A i ak | _ \<Rightarrow> SUndefined)"
 | "eval_core A N X s \<rho> (CNavOne e n) =
      (case eval_core A N X s \<rho> e of
-        SObject i \<Rightarrow> (case N i n of [v] \<Rightarrow> v | _ \<Rightarrow> SUndefined)
+        SObject i \<Rightarrow> (case N i n CKSet of [v] \<Rightarrow> v | _ \<Rightarrow> SUndefined)
       | _ \<Rightarrow> SUndefined)"
 | "eval_core A N X s \<rho> (CNavMany k e n) =
      (case eval_core A N X s \<rho> e of
-        SObject i \<Rightarrow> SCollection (N i n) | _ \<Rightarrow> SUndefined)"
+        SObject i \<Rightarrow> SCollection (N i n k) | _ \<Rightarrow> SUndefined)"
 | "eval_core A N X s \<rho> (CScan c) = SCollection (X c)"
 | "eval_core A N X s \<rho> (CUnary op e) = sem_unary op (eval_core A N X s \<rho> e)"
 | "eval_core A N X s \<rho> (CBinary op a b) =
@@ -300,7 +448,7 @@ section \<open>Semantic preservation of lowering\<close>
 locale adequate_observations =
   fixes \<Sigma> :: rep_spec
     and source_attr :: "oid \<Rightarrow> cname \<times> aname \<Rightarrow> sem_value"
-    and source_nav :: "oid \<Rightarrow> nav_ref \<Rightarrow> sem_value list"
+    and source_nav :: "oid \<Rightarrow> nav_ref \<Rightarrow> collection_kind \<Rightarrow> sem_value list"
     and source_scan :: "cname \<Rightarrow> sem_value list"
     and graph_attr :: "oid \<Rightarrow> property_key \<Rightarrow> sem_value"
     and graph_nav :: "oid \<Rightarrow> query_nav \<Rightarrow> sem_value list"
@@ -308,7 +456,7 @@ locale adequate_observations =
   assumes attr_adequate:
       "graph_attr i (sigma_attr_key \<Sigma> ak) = source_attr i ak"
     and nav_adequate:
-      "graph_nav i (lower_nav \<Sigma> n k) = source_nav i n"
+      "graph_nav i (lower_nav \<Sigma> n k) = source_nav i n k"
     and scan_adequate:
       "graph_scan (sigma_class_label \<Sigma> c) = source_scan c"
 begin

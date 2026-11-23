@@ -31,11 +31,11 @@ definition employee_association :: association_decl where
        assoc_left =
          \<lparr>end_class = ''Branch'', end_role = ''branch'',
            end_mult = \<lparr>mult_lower = 0, mult_upper = Unlimited\<rparr>,
-           end_ordered = False\<rparr>,
+           end_ordered = False, end_unique = True\<rparr>,
        assoc_right =
          \<lparr>end_class = ''Employee'', end_role = ''employee'',
            end_mult = \<lparr>mult_lower = 0, mult_upper = Unlimited\<rparr>,
-           end_ordered = False\<rparr>\<rparr>"
+           end_ordered = False, end_unique = True\<rparr>\<rparr>"
 
 definition manager_association :: association_decl where
   "manager_association =
@@ -43,11 +43,11 @@ definition manager_association :: association_decl where
        assoc_left =
          \<lparr>end_class = ''Branch'', end_role = ''managedBranch'',
            end_mult = \<lparr>mult_lower = 0, mult_upper = Finite 1\<rparr>,
-           end_ordered = False\<rparr>,
+           end_ordered = False, end_unique = True\<rparr>,
        assoc_right =
          \<lparr>end_class = ''Employee'', end_role = ''manager'',
            end_mult = \<lparr>mult_lower = 0, mult_upper = Finite 1\<rparr>,
-           end_ordered = False\<rparr>\<rparr>"
+           end_ordered = False, end_unique = True\<rparr>\<rparr>"
 
 definition manager_salary_dominates :: ocl_invariant where
   "manager_salary_dominates =
@@ -100,17 +100,20 @@ definition bob_salary :: slot_instance where
 
 definition employee_alice :: link_instance where
   "employee_alice =
-     \<lparr>link_assoc = ''employment'', link_left = ''oneBranch'',
+     \<lparr>link_id = ''employmentAlice'',
+       link_assoc = ''employment'', link_left = ''oneBranch'',
        link_right = ''Alice''\<rparr>"
 
 definition employee_bob :: link_instance where
   "employee_bob =
-     \<lparr>link_assoc = ''employment'', link_left = ''oneBranch'',
+     \<lparr>link_id = ''employmentBob'',
+       link_assoc = ''employment'', link_left = ''oneBranch'',
        link_right = ''Bob''\<rparr>"
 
 definition manager_alice :: link_instance where
   "manager_alice =
-     \<lparr>link_assoc = ''management'', link_left = ''oneBranch'',
+     \<lparr>link_id = ''managementAlice'',
+       link_assoc = ''management'', link_left = ''oneBranch'',
        link_right = ''Alice''\<rparr>"
 
 definition example_snapshot :: snapshot where
@@ -225,19 +228,110 @@ lemma example_association_multiplicities:
       employee_association_def manager_association_def subclass_of_def
       parent_rel_def multiplicity_holds_def)
 
+lemma example_snapshot_finite:
+  "finite (snap_objects example_snapshot)"
+  "finite (snap_slots example_snapshot)"
+  "finite (snap_links example_snapshot)"
+  by (simp_all add: example_snapshot_def)
+
+lemma example_object_ids_unique:
+  "unique_by obj_id (snap_objects example_snapshot)"
+  by (simp add: unique_by_def example_snapshot_def branch_object_def
+      alice_object_def bob_object_def)
+
+lemma example_link_ids_unique:
+  "unique_by link_id (snap_links example_snapshot)"
+  by (simp add: unique_by_def example_snapshot_def employee_alice_def
+      employee_bob_def manager_alice_def)
+
+lemma example_objects_well_formed:
+  "\<forall>ob\<in>snap_objects example_snapshot.
+      obj_class ob \<in> class_names example_model \<and>
+      \<not> is_abstract_class example_model (obj_class ob)"
+  by (auto simp: example_snapshot_def example_model_def branch_object_def
+      alice_object_def bob_object_def branch_class_def employee_class_def
+      class_names_def is_abstract_class_def)
+
+lemma example_slots_unique:
+  "unique_by slot_key_of (snap_slots example_snapshot)"
+  by (simp add: unique_by_def example_snapshot_def alice_salary_def
+      bob_salary_def slot_key_of_def)
+
+lemma example_slots_well_formed:
+  "\<forall>sl\<in>snap_slots example_snapshot. slot_wf example_model example_snapshot sl"
+  by (auto simp: slot_wf_def example_model_def example_snapshot_def
+      alice_salary_def bob_salary_def alice_object_def bob_object_def
+      salary_attribute_def attr_key_of_def applicable_attribute_def
+      subclass_of_def parent_rel_def multiplicity_holds_def)
+
+lemma example_required_slots:
+  "all_required_slots_present example_model example_snapshot"
+proof -
+  have ALICE:
+    "\<exists>!sl. sl\<in>snap_slots example_snapshot \<and>
+       slot_object sl = ''Alice'' \<and>
+       slot_attr sl = (''Employee'', ''salary'')"
+  proof (rule ex1I[of _ alice_salary])
+    show "alice_salary \<in> snap_slots example_snapshot \<and>
+          slot_object alice_salary = ''Alice'' \<and>
+          slot_attr alice_salary = (''Employee'', ''salary'')"
+      by (simp add: example_snapshot_def alice_salary_def)
+  next
+    fix sl
+    assume "sl \<in> snap_slots example_snapshot \<and>
+            slot_object sl = ''Alice'' \<and>
+            slot_attr sl = (''Employee'', ''salary'')"
+    then show "sl = alice_salary"
+      by (auto simp: example_snapshot_def bob_salary_def)
+  qed
+  have BOB:
+    "\<exists>!sl. sl\<in>snap_slots example_snapshot \<and>
+       slot_object sl = ''Bob'' \<and>
+       slot_attr sl = (''Employee'', ''salary'')"
+  proof (rule ex1I[of _ bob_salary])
+    show "bob_salary \<in> snap_slots example_snapshot \<and>
+          slot_object bob_salary = ''Bob'' \<and>
+          slot_attr bob_salary = (''Employee'', ''salary'')"
+      by (simp add: example_snapshot_def bob_salary_def)
+  next
+    fix sl
+    assume "sl \<in> snap_slots example_snapshot \<and>
+            slot_object sl = ''Bob'' \<and>
+            slot_attr sl = (''Employee'', ''salary'')"
+    then show "sl = bob_salary"
+      by (auto simp: example_snapshot_def alice_salary_def)
+  qed
+  show ?thesis
+    using ALICE BOB
+    by (auto simp: all_required_slots_present_def example_model_def
+        example_snapshot_def branch_object_def alice_object_def bob_object_def
+        salary_attribute_def attr_key_of_def applicable_attribute_def
+        subclass_of_def parent_rel_def)
+qed
+
+lemma example_links_well_formed:
+  "\<forall>l\<in>snap_links example_snapshot. link_wf example_model example_snapshot l"
+  by (auto simp: link_wf_def example_model_def example_snapshot_def
+      employee_association_def manager_association_def
+      employee_alice_def employee_bob_def manager_alice_def
+      branch_object_def alice_object_def bob_object_def
+      subclass_of_def parent_rel_def)
+
+lemma example_unique_ends:
+  "association_unique_ends_hold example_model example_snapshot"
+  by (auto simp: association_unique_ends_hold_def unique_by_def
+      example_model_def example_snapshot_def employee_association_def
+      manager_association_def employee_alice_def employee_bob_def
+      manager_alice_def)
+
 lemma example_snapshot_conforms:
   "snapshot_conforms example_model example_snapshot"
-  using example_association_multiplicities
-  by (auto simp add: snapshot_conforms_def example_model_def example_snapshot_def
-      branch_class_def employee_class_def salary_attribute_def
-      employee_association_def manager_association_def
-      branch_object_def alice_object_def bob_object_def
-      alice_salary_def bob_salary_def employee_alice_def employee_bob_def
-      manager_alice_def class_names_def attr_key_of_def object_ids_def
-      unique_by_def is_abstract_class_def subclass_of_def parent_rel_def
-      slot_key_of_def slot_wf_def all_required_slots_present_def
-      applicable_attribute_def multiplicity_holds_def link_wf_def
-      association_multiplicities_hold_def)
+  using example_snapshot_finite example_object_ids_unique
+    example_link_ids_unique example_objects_well_formed
+    example_slots_unique example_slots_well_formed example_required_slots
+    example_links_well_formed example_association_multiplicities
+    example_unique_ends
+  unfolding snapshot_conforms_def by blast
 
 lemma example_build_admissible:
   "build_admissible example_sigma example_model example_snapshot"
@@ -301,6 +395,108 @@ lemma example_compiled_query_contract:
         compile_cypher_return_id[OF assms]
         compile_cypher_violation_wrapper[OF assms]
   unfolding example_sigma_def manager_salary_dominates_def by simp
+
+section \<open>Repeated links at a non-unique association end\<close>
+
+definition repeated_employment_association :: association_decl where
+  "repeated_employment_association =
+     \<lparr>assoc_key = ''employment'',
+       assoc_left =
+         \<lparr>end_class = ''Branch'', end_role = ''branch'',
+           end_mult = \<lparr>mult_lower = 0, mult_upper = Unlimited\<rparr>,
+           end_ordered = False, end_unique = False\<rparr>,
+       assoc_right =
+         \<lparr>end_class = ''Employee'', end_role = ''employee'',
+           end_mult = \<lparr>mult_lower = 0, mult_upper = Unlimited\<rparr>,
+           end_ordered = False, end_unique = False\<rparr>\<rparr>"
+
+definition repeated_model :: ocl_model where
+  "repeated_model =
+     \<lparr>model_classes = {branch_class, employee_class},
+       model_attributes = {},
+       model_associations = {repeated_employment_association},
+       model_generalizations = {}, model_invariants = {}\<rparr>"
+
+definition repeated_link_one :: link_instance where
+  "repeated_link_one =
+     \<lparr>link_id = ''employmentAliceOne'', link_assoc = ''employment'',
+       link_left = ''oneBranch'', link_right = ''Alice''\<rparr>"
+
+definition repeated_link_two :: link_instance where
+  "repeated_link_two =
+     \<lparr>link_id = ''employmentAliceTwo'', link_assoc = ''employment'',
+       link_left = ''oneBranch'', link_right = ''Alice''\<rparr>"
+
+definition repeated_snapshot :: snapshot where
+  "repeated_snapshot =
+     \<lparr>snap_objects = {branch_object, alice_object},
+       snap_slots = {}, snap_links = {repeated_link_one, repeated_link_two}\<rparr>"
+
+lemma repeated_snapshot_conforms:
+  "snapshot_conforms repeated_model repeated_snapshot"
+  by (auto simp: snapshot_conforms_def repeated_model_def repeated_snapshot_def
+      repeated_employment_association_def repeated_link_one_def
+      repeated_link_two_def branch_class_def employee_class_def
+      branch_object_def alice_object_def class_names_def unique_by_def
+      is_abstract_class_def subclass_of_def parent_rel_def
+      all_required_slots_present_def association_multiplicities_hold_def
+      association_unique_ends_hold_def multiplicity_holds_def link_wf_def)
+
+lemma repeated_navigation_candidates[simp]:
+  "navigation_candidates repeated_model ''Branch'' ''employee'' =
+   {(repeated_employment_association, LeftToRight)}"
+  by (auto simp: navigation_candidates_def repeated_model_def
+      repeated_employment_association_def branch_class_def employee_class_def
+      subclass_of_def parent_rel_def)
+
+lemma repeated_class_names[simp]:
+  "class_names repeated_model = {''Branch'', ''Employee''}"
+  by (simp add: class_names_def repeated_model_def branch_class_def employee_class_def)
+
+lemma repeated_navigation_ref[simp]:
+  "resolved_navigation repeated_model ''Branch'' ''employee'' =
+     \<lparr>nav_assoc_key = ''employment'', nav_role_key = ''employee'',
+       nav_source_class = ''Branch'', nav_target_class = ''Employee'',
+       nav_target_mult = \<lparr>mult_lower = 0, mult_upper = Unlimited\<rparr>,
+       nav_target_unique = False, nav_target_ordered = False,
+       nav_direction = LeftToRight\<rparr>"
+  by (simp add: resolved_navigation_def repeated_employment_association_def)
+
+lemma repeated_navigation_is_bag:
+  "infer_type repeated_model ''Branch'' [] (ONav OSelf ''employee'') =
+   Some (OTBag (OTObject ''Employee''))"
+  by (simp add: repeated_employment_association_def
+      navigation_resolves_def resolved_navigation_def)
+
+lemma repeated_navigation_counts:
+  "length (snapshot_nav_observation example_sigma repeated_snapshot
+       ''oneBranch'' (resolved_navigation repeated_model ''Branch'' ''employee'') CKBag) = 2"
+  "length (snapshot_nav_observation example_sigma repeated_snapshot
+       ''oneBranch'' (resolved_navigation repeated_model ''Branch'' ''employee'') CKSet) = 1"
+proof -
+  have FIN: "finite (snap_links repeated_snapshot)"
+    by (simp add: repeated_snapshot_def)
+  have BAG: "snapshot_nav_links example_sigma repeated_snapshot
+       ''oneBranch'' (resolved_navigation repeated_model ''Branch'' ''employee'') =
+       {repeated_link_one, repeated_link_two}"
+    by (auto simp: snapshot_nav_links_def repeated_snapshot_def example_sigma_def
+        repeated_link_one_def repeated_link_two_def
+        build_target_def build_source_def)
+  have SET: "snapshot_nav_ids example_sigma repeated_snapshot
+       ''oneBranch'' (resolved_navigation repeated_model ''Branch'' ''employee'') =
+       {''Alice''}"
+    using BAG
+    by (simp add: snapshot_nav_ids_from_links snapshot_nav_endpoint_def
+        example_sigma_def repeated_link_one_def repeated_link_two_def
+        build_target_def build_source_def)
+  show "length (snapshot_nav_observation example_sigma repeated_snapshot
+       ''oneBranch'' (resolved_navigation repeated_model ''Branch'' ''employee'') CKBag) = 2"
+    using snapshot_bag_nav_cardinality[OF FIN] BAG
+    by (simp add: repeated_link_one_def repeated_link_two_def)
+  show "length (snapshot_nav_observation example_sigma repeated_snapshot
+       ''oneBranch'' (resolved_navigation repeated_model ''Branch'' ''employee'') CKSet) = 1"
+    using snapshot_set_nav_cardinality[OF FIN] SET by simp
+qed
 
 value "build_nodes example_snapshot"
 value "(build_source example_sigma employee_bob,

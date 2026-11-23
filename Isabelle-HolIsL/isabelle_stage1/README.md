@@ -83,8 +83,44 @@ compiler claims. It admits mathematical Real values, including mixed
 Integer/Real arithmetic and comparisons. It excludes String ordering, while
 `sum` is admitted only for Set(Integer) and Bag(Integer); the collection
 semantic value does not retain an element type for an empty Real collection.
-Moreover, `isUnique`, `xor`, `reject`, and surface `null`/`invalid` are not
-constructors of the admitted surface AST.
+The surface AST also includes `xor`, `reject`, Integer `div`/`mod`, and
+`count`/`includes`/`excludes`. `isUnique` and surface `null`/`invalid` literals
+remain outside this AST. These extensions describe the current formalization;
+they do not extend the paper's published fragment automatically.
+
+## USE core semantic profile
+
+The value operations, navigation interface and snapshot representation are
+aligned with the `USE-OCL2CYPHER-2026-11` profile in `Isabelle-HolIsL`.
+USE here means the Java USE core OCL evaluator. This session defines a formal
+profile for comparison with that evaluator; it does not prove the USE Java
+implementation equivalent to the formal semantics.
+
+| Observation | Formal profile |
+|---|---|
+| Defined-source `exists` | True exactly when some body evaluation is True |
+| Defined-source `forAll` | True exactly when every body evaluation is True |
+| Undefined iterator predicate | Does not count as True; `select` drops it, `reject` keeps it |
+| Undefined whole iterator source | Remains `SUndefined` before the fold |
+| Invariant violation | Any result other than `SBool True` |
+| Set enumeration | Distinct values; size equals the cardinality of its support |
+| Bag navigation | One occurrence per matching link, retaining repeated endpoints |
+| Collection equality | Equal occurrence counts, independent of enumeration order |
+| Integer `div`/`mod` | Quotient truncates toward zero; zero divisor yields undefined |
+| `count` on an undefined collection | 0 |
+| `includes`/`excludes` on an undefined collection | Both False |
+
+Association ends carry `end_unique`; navigation references also carry target
+uniqueness and ordering. Multi-valued navigation resolves to Set for unique
+ends and Bag for non-unique ends. Ordered navigation is rejected by the
+supported-expression predicate. Links carry `link_id`, and snapshot conformance
+checks link-ID uniqueness and the constraints imposed by unique ends.
+Existing record literals therefore need explicit values for these new fields.
+
+Integers and Reals remain mathematical domains. Comparisons with USE must
+stay within the selected runtime's numeric range; the formal arithmetic
+theorems do not establish machine-overflow behavior. The worktree does not
+include the Cypher text backend, parser pipeline or native tagged-value layer.
 
 The full model is accepted by:
 
@@ -104,6 +140,44 @@ compile_invariant ::
 A successful result is an actually generated query AST. `None` is rejection.
 
 The compiler additionally requires the same representation contract `Sigma` used by the snapshot builder and requires `builder_supported_model M`, so it cannot compile an OCL query for source data that the graph builder does not represent.
+
+## Direct source and Cypher evaluation
+
+`OclSourceSemantics.thy` defines `eval_ocl` by recursion over `ocl_expr`.
+Its arguments include the source model, context class, type and value
+environments, and observations for attributes, navigation and class extents.
+`CypherSemantics.thy` defines `eval_cy_expr` by recursion over `cy_expr`,
+using graph observations. Both evaluators return `sem_value` and share the
+USE-profile value operations above. Source navigation observations now take
+`collection_kind` explicitly. Boolean connectives retain their undefined
+rules; iterator predicate completion is a separate operation.
+
+`OclSourceCorrectness.thy` contains the source-to-Core correspondence proofs
+and the definition of direct source violation sets on snapshots.
+
+The correspondence results connect these evaluators to the compiler stages:
+
+- `resolve_expr_preserves_source_value` relates direct OCL evaluation to
+  `eval_core` for well-typed source expressions.
+- `realize_expr_preserves_value` relates direct Cypher AST evaluation to
+  `eval_query`.
+- `validation_preserved` establishes equality of
+  direct source and target violation sets under the `adequate_observations`
+  assumptions, successful compilation and equal source/graph context
+  identifier sets, as used by the existing identifier-preserving builder.
+
+The former name `compile_cypher_preserves_direct_violations` remains an alias
+for compatibility. The shorter name changes no assumptions or conclusions.
+
+`ocl_source_violations` and `cypher_violations` provide the corresponding
+set-level observations. The concrete graph results in `CypherSemantics.thy`
+also cover context selection and projection of the generated stable ID property.
+`OclSourceExamples.thy` checks variable shadowing, undefined predicates and
+whole sources, empty collections, attribute lookup and navigation cardinality.
+`Example.thy` includes two distinct links to the same target: Bag navigation
+has size two while the corresponding Set observation has size one.
+These definitions cover the formalized OCL and restricted Cypher ASTs;
+they do not evaluate arbitrary Cypher text or invoke Neo4j.
 
 ## Main safety lemmas
 
