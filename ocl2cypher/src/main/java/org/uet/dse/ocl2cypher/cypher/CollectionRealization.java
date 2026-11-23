@@ -4,6 +4,7 @@ import static org.uet.dse.ocl2cypher.cypher.CypherArtifacts.*;
 
 import java.util.List;
 import java.util.Optional;
+import org.uet.dse.ocl2cypher.core.CoreDeclaration;
 import org.uet.dse.ocl2cypher.cypher.CypherAst.*;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
 import org.uet.dse.ocl2cypher.qcyp.QNode;
@@ -18,23 +19,6 @@ final class CollectionRealization {
         this.owner = owner;
     }
 
-    CypherExpr realizeIncludes(QNode.QExpr.IncludesFamily inc, Ctx ctx) {
-        CypherExpr src = owner.realizeExpr(inc.source, ctx);
-        CypherExpr el = owner.realizeExpr(inc.element, ctx);
-        boolean exclude = switch (inc.includesKind) {
-            case INCLUDES -> false;
-            case EXCLUDES -> true;
-            case INCLUDES_ALL, EXCLUDES_ALL -> inc.includesKind == QNode.QKind.EXCLUDES_ALL;
-            default -> throw new RealizeError("R_UNCOVERED_CONSTRUCTOR",
-                    "not an includes-family constructor: " + inc.includesKind);
-        };
-        return owner.bindPair("membershipSource", src, "membershipElement", el,
-                (source, element) -> inc.includesKind == QNode.QKind.INCLUDES
-                        || inc.includesKind == QNode.QKind.EXCLUDES
-                        ? realizeMembership(source, element, exclude)
-                        : owner.scalars.realizeMembershipAll(source, element, exclude));
-    }
-
     CypherExpr realizeMembership(CypherExpr src, CypherExpr el, boolean exclude) {
         CypherExpr items = new PropertyAccess(src, CypherArtifacts.OCL_ITEMS);
         String x = owner.fresh("x");
@@ -45,66 +29,6 @@ final class CollectionRealization {
         return new CaseExpr(List.of(
                 new WhenThen(isBottom(src), CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
                 CypherArtifacts.taggedScalar(OclType.BOOLEAN, value));
-    }
-
-    CypherExpr realizeCount(QNode.QExpr.CountFamily cf, Ctx ctx) {
-        if (cf.countKind == QNode.QKind.SUM) {
-            return owner.scalars.realizeUnary(new QNode.QExpr.Unary(cf.span,
-                    org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_SUM,
-                    cf.source, cf.type), ctx);
-        }
-        CypherExpr src = owner.realizeExpr(cf.source, ctx);
-        if (cf.countKind == QNode.QKind.COUNT) {
-            CypherExpr element = owner.realizeExpr(cf.element, ctx);
-            return owner.bindPair("countSource", src, "countElement", element,
-                    (source, item) -> owner.scalars.collectionCount(
-                            new QNode.QExpr.Binary(cf.span,
-                                    org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_COUNT,
-                                    cf.source, cf.element, cf.type), source, item));
-        }
-        return owner.bindOnce("countSource", src, source -> {
-        CypherExpr items = new PropertyAccess(source, CypherArtifacts.OCL_ITEMS);
-        return switch (cf.countKind) {
-            case SIZE -> new CaseExpr(List.of(
-                    new WhenThen(isBottom(source), CypherArtifacts.bottomLiteral(OclType.INTEGER))),
-                    CypherArtifacts.taggedScalar(OclType.INTEGER,
-                            new FunctionCall("size", false, List.of(items))));
-            case IS_EMPTY -> new CaseExpr(List.of(
-                    new WhenThen(isBottom(source), CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                    CypherArtifacts.taggedScalar(OclType.BOOLEAN,
-                            new BinaryExpr(BinaryOp.EQUAL,
-                                    new FunctionCall("size", false, List.of(items)),
-                                    new IntegerLiteral(java.math.BigInteger.ZERO))));
-            case NOT_EMPTY -> new CaseExpr(List.of(
-                    new WhenThen(isBottom(source), CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                    CypherArtifacts.taggedScalar(OclType.BOOLEAN,
-                            new BinaryExpr(BinaryOp.GREATER_THAN,
-                                    new FunctionCall("size", false, List.of(items)),
-                                    new IntegerLiteral(java.math.BigInteger.ZERO))));
-            default -> throw new RealizeError("R_UNCOVERED_CONSTRUCTOR",
-                    "not a count-family constructor: " + cf.countKind);
-        };
-        });
-    }
-
-    CypherExpr realizeSetAlgebra(QNode.QExpr.SetAlgebra sa, Ctx ctx) {
-        CypherExpr left = owner.realizeExpr(sa.left, ctx);
-        CypherExpr right = owner.realizeExpr(sa.right, ctx);
-        boolean union = sa.operator
-                == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.SET_UNION;
-        if (!union && sa.operator
-                != org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.SET_INTERSECTION) {
-            throw new RealizeError("R_UNCOVERED_CONSTRUCTOR",
-                    "not a set-algebra constructor: " + sa.operator);
-        }
-        // Reuse the canonical Binary realization after evaluating both operands;
-        // this keeps direct QExpr.SetAlgebra construction semantically identical
-        // to the normalized path used by the translator.
-        return owner.bindPair("setLeft", left, "setRight", right,
-                (leftValue, rightValue) -> owner.scalars.realizeSetBinary(
-                        new QNode.QExpr.Binary(sa.span, sa.operator,
-                                sa.left, sa.right, sa.type),
-                        leftValue, rightValue, union));
     }
 
     /**
@@ -125,58 +49,21 @@ final class CollectionRealization {
         });
     }
 
-    /**
-     * exists₃: {@code CASE WHEN anyBottom AND noTrue THEN ⊥ WHEN anyTrue THEN T
-     * ELSE F END}. A predicate-bottom only makes the whole result bottom when no
-     * occurrence is already true (Kleene OR), so a single true still wins.
-     */
-    CypherExpr realizeExists(QNode.QExpr.Exists3 ex, Ctx ctx) {
-        FoldedPredicates folded = foldPlanPredicates(ex.source, ex.iterator,
-                ex.predicate, ctx);
-        return owner.bindOnce("existsFold", folded.value(), fold -> {
+    CypherExpr realizeQuantifier(QNode.QPlan source, CoreDeclaration iterator,
+            QNode.QExpr predicate, Ctx ctx, boolean exists) {
+        CypherExpr folded = foldPlanPredicates(source, iterator, predicate, ctx);
+        return owner.bindOnce(exists ? "existsFold" : "forAllFold", folded, fold -> {
             CypherExpr bottom = new PropertyAccess(fold, CypherArtifacts.OCL_BOTTOM);
             CypherExpr predicates = new PropertyAccess(fold, "predicates");
-            return owner.bindOnce("existsPredicates", predicates, preds -> {
-                CypherExpr anyTrue = anyPredValue(preds, true);
+            return owner.bindOnce(exists ? "existsPredicates" : "forAllPredicates", predicates, preds -> {
+                CypherExpr decisive = anyPredValue(preds, exists);
                 CypherExpr anyBottom = anyPredBottom(preds);
                 return new CaseExpr(List.of(
-                        new WhenThen(bottom,
-                                CypherArtifacts.bottomLiteral(OclType.BOOLEAN)),
-                        new WhenThen(anyTrue,
-                                CypherArtifacts.taggedScalar(OclType.BOOLEAN,
-                                        new BooleanLiteral(true))),
-                        new WhenThen(anyBottom,
-                                CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                        CypherArtifacts.taggedScalar(OclType.BOOLEAN,
-                                new BooleanLiteral(false)));
-            });
-        });
-    }
-
-    /**
-     * forAll₃: {@code CASE WHEN anyFalse THEN F WHEN anyBottom THEN ⊥ ELSE T END}.
-     * A single false wins (Kleene AND); a bottom makes it bottom only if no
-     * occurrence is already false.
-     */
-    CypherExpr realizeForAll(QNode.QExpr.ForAll3 fa, Ctx ctx) {
-        FoldedPredicates folded = foldPlanPredicates(fa.source, fa.iterator,
-                fa.predicate, ctx);
-        return owner.bindOnce("forAllFold", folded.value(), fold -> {
-            CypherExpr bottom = new PropertyAccess(fold, CypherArtifacts.OCL_BOTTOM);
-            CypherExpr predicates = new PropertyAccess(fold, "predicates");
-            return owner.bindOnce("forAllPredicates", predicates, preds -> {
-                CypherExpr anyFalse = anyPredValue(preds, false);
-                CypherExpr anyBottom = anyPredBottom(preds);
-                return new CaseExpr(List.of(
-                        new WhenThen(bottom,
-                                CypherArtifacts.bottomLiteral(OclType.BOOLEAN)),
-                        new WhenThen(anyFalse,
-                                CypherArtifacts.taggedScalar(OclType.BOOLEAN,
-                                        new BooleanLiteral(false))),
-                        new WhenThen(anyBottom,
-                                CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                        CypherArtifacts.taggedScalar(OclType.BOOLEAN,
-                                new BooleanLiteral(true)));
+                        new WhenThen(bottom, CypherArtifacts.bottomLiteral(OclType.BOOLEAN)),
+                        new WhenThen(decisive, CypherArtifacts.taggedScalar(OclType.BOOLEAN,
+                                new BooleanLiteral(exists))),
+                        new WhenThen(anyBottom, CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
+                        CypherArtifacts.taggedScalar(OclType.BOOLEAN, new BooleanLiteral(!exists)));
             });
         });
     }
@@ -263,15 +150,7 @@ final class CollectionRealization {
                     String rowName = owner.fresh("filterRow");
                     CypherExpr row = new VariableExpr(rowName);
                     CypherExpr predicate = new PropertyAccess(row, "predicate");
-                    CypherExpr predicateTrue = new BinaryExpr(BinaryOp.AND,
-                            new BinaryExpr(BinaryOp.EQUAL,
-                                    new PropertyAccess(predicate,
-                                            CypherArtifacts.OCL_BOTTOM),
-                                    new BooleanLiteral(false)),
-                            new BinaryExpr(BinaryOp.EQUAL,
-                                    new PropertyAccess(predicate,
-                                            CypherArtifacts.OCL_VALUE),
-                                    new BooleanLiteral(true)));
+                    CypherExpr predicateTrue = isDefinedBoolean(predicate, true);
                     CypherExpr keep = flt.isSelect
                             ? predicateTrue
                             : new BinaryExpr(BinaryOp.OR,
@@ -316,7 +195,7 @@ final class CollectionRealization {
                                     List.of(new PropertyMapEntry("modelKey", owner.modelKeyExpr()),
                                             new PropertyMapEntry("classKey",
                                             new ParameterExpr(ck))))),
-                    List.of(new RelPattern(null, GraphModel.OBJECT_INSTANCE_OF,
+                    List.of(new RelPattern(null, GraphModel.INSTANCE_OF,
                             RelDirection.OUTGOING, List.of()),
                             new RelPattern(null, GraphModel.EXTENDS, RelDirection.OUTGOING,
                                     List.of(), 0, owner.navigation.inheritanceBound())))));
@@ -333,7 +212,7 @@ final class CollectionRealization {
                     planValue(owner.scalars.distinctAtomicItems(innerItems), innerBottom));
         }
         if (plan instanceof QNode.QPlan.PlanLet let) {
-            int uses = owner.referenceCount(let.body, let.binder);
+            int uses = QNode.referenceCount(let.body, let.binder);
             if (uses == 0) {
                 return materializePlan(let.body, ctx);
             }
@@ -361,18 +240,9 @@ final class CollectionRealization {
                 owner.navigation.bindQualifiersOnce(nav.qualifiers, ctx, qualifierValues -> {
         String participant = owner.fresh("participant");
         String occurrence = owner.fresh("associationClass");
-        Pattern pattern = new Pattern(List.of(new PathPattern(
-                List.of(new NodePattern(participant, List.of("Object"),
-                                owner.withModel(new PropertyMapEntry("use_id", payload(source)))),
-                        new NodePattern(occurrence, List.of("AssociationClassObject"),
-                                owner.modelProperty())),
-                List.of(new RelPattern(owner.fresh("participantRel"),
-                        nav.reverse
-                                ? GraphModel.ASSOCIATION_CLASS_TARGET_PARTICIPANT
-                                : GraphModel.ASSOCIATION_CLASS_SOURCE_PARTICIPANT,
-                        RelDirection.INCOMING,
-                        owner.navigation.associationClassProperties(roleParam, nav.associationKey,
-                                nav.reverse, qualifierValues))))));
+        Pattern pattern = owner.navigation.associationClassObjectPath(
+                participant, occurrence, source, roleParam, nav.associationKey,
+                nav.reverse, qualifierValues);
         CypherQuery sub = new CypherQuery(List.of(
                 new MatchClause(pattern, null),
                 new ReturnClause(nav.type.kind() == OclType.Kind.SET,
@@ -408,22 +278,22 @@ final class CollectionRealization {
         return new MaterializedPlan(value);
     }
 
-    private FoldedPredicates foldPlanPredicates(QNode.QPlan plan,
-                                                org.uet.dse.ocl2cypher.core.CoreDeclaration binder,
+    private CypherExpr foldPlanPredicates(QNode.QPlan plan,
+                                                CoreDeclaration binder,
                                                 QNode.QExpr predicate, Ctx ctx) {
         MaterializedPlan mp = materializePlan(plan, ctx);
         String x = owner.fresh("x");
         Ctx sub = ctx.child();
         sub.bind(binder, new VariableExpr(x));
         CypherExpr pred = owner.realizeExpr(predicate, sub);
-        return new FoldedPredicates(owner.bindOnce("foldInputPlan", mp.value(), planValue ->
+        return owner.bindOnce("foldInputPlan", mp.value(), planValue ->
                 new MapExpr(List.of(
                         new MapEntry("predicates", new ListComprehension(x,
                                 new PropertyAccess(planValue, CypherArtifacts.OCL_ITEMS),
                                 null, pred)),
                         new MapEntry(CypherArtifacts.OCL_BOTTOM,
                                 new PropertyAccess(planValue,
-                                        CypherArtifacts.OCL_BOTTOM))))));
+                                        CypherArtifacts.OCL_BOTTOM)))));
     }
 
     /**
@@ -441,13 +311,7 @@ final class CollectionRealization {
 
     private CypherExpr anyPredValue(CypherExpr preds, boolean value) {
         String p = owner.fresh("p");
-        CypherExpr defined = new BinaryExpr(BinaryOp.EQUAL,
-                new PropertyAccess(new VariableExpr(p), CypherArtifacts.OCL_BOTTOM),
-                new BooleanLiteral(false));
-        CypherExpr valueEq = new BinaryExpr(BinaryOp.EQUAL,
-                new PropertyAccess(new VariableExpr(p), CypherArtifacts.OCL_VALUE),
-                new BooleanLiteral(value));
-        CypherExpr cond = new BinaryExpr(BinaryOp.AND, defined, valueEq);
-        return new QuantifiedPredicateExpression(QuantifierKind.ANY, p, preds, cond);
+        return new QuantifiedPredicateExpression(QuantifierKind.ANY, p, preds,
+                isDefinedBoolean(new VariableExpr(p), value));
     }
 }

@@ -1,8 +1,10 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.util.List;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.api.ValueQueryRequest;
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
 import org.uet.dse.ocl2cypher.core.CoreInterpreter;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.core.CoreValidator;
@@ -34,20 +36,20 @@ public final class T2SemanticPreservationCorpus {
         int planRoots = 0;
         List<String> expressions = N4SemanticPreservationCorpus.expressions();
         for (String expression : expressions) {
-            var frontend = FrontendCompiler.compileValueQuery(
-                    ValueQueryRequest.contextual(expression, "Person"), schema);
+            var frontend = ExpressionChecks.parse(
+                    Request.contextual(expression, "Person"), schema);
             require(frontend.isSuccess(), expression + " frontend: " + frontend.diagnostics());
-            var core = CoreLowering.lowerValueQuery(schema, frontend.value());
+            var core = ExpressionChecks.lower(schema, frontend.value());
             require(core.isSuccess(), expression + " lowering: " + core.diagnostics());
             require(CoreValidator.validate(schema, core.value()).isEmpty(),
                     expression + " Core WF: " + CoreValidator.validate(schema, core.value()));
 
-            var translated = QCypTranslator.translate(core.value());
+            var translated = ExpressionChecks.translate(core.value());
             require(translated.isSuccess(), expression + " translation: " + translated.diagnostics());
             require(QValidator.validate(translated.value()).isEmpty(),
                     expression + " Q WF: " + QValidator.validate(translated.value()));
-            if (translated.value().expressionBody() != null) expressionRoots++;
-            else planRoots++;
+            if (ExpressionChecks.expression(translated.value()) instanceof org.uet.dse.ocl2cypher.qcyp.QNode.QExpr.Materialize) planRoots++;
+            else expressionRoots++;
 
             for (String identity : List.of("p1", "p2")) {
                 OclValue self = new OclValue.ObjectValue(OclType.clazz("Person"), identity);

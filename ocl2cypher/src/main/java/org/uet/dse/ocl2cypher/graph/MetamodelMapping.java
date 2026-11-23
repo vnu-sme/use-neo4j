@@ -115,8 +115,14 @@ public final class MetamodelMapping {
         }
     }
 
-    /** Canonical supported UMLMM-to-PGMM profile. */
+    private static final MetamodelMapping CANONICAL = createCanonical();
+
+    /** Immutable canonical profile, shared by builders and observers. */
     public static MetamodelMapping canonical() {
+        return CANONICAL;
+    }
+
+    private static MetamodelMapping createCanonical() {
         Map<NodeKind, NodeBinding> nodes = new EnumMap<>(NodeKind.class);
         nodes.put(NodeKind.MODEL, node(NodeKind.MODEL,
                 GraphModel.Projection.REPOSITORY_CONTROL, "MODEL_ROOT",
@@ -182,7 +188,7 @@ public final class MetamodelMapping {
                         KeyKind.LINK_KEY));
         relationships.put(RelationshipKind.OBJECT_TYPING, relationship(
                 RelationshipKind.OBJECT_TYPING, GraphModel.Projection.TYPING,
-                GraphModel.OBJECT_INSTANCE_OF, NodeKind.OBJECT, NodeKind.CLASS,
+                GraphModel.INSTANCE_OF, NodeKind.OBJECT, NodeKind.CLASS,
                 KeyKind.OBJECT_KEY));
         relationships.put(RelationshipKind.OBJECT_ATTRIBUTE, relationship(
                 RelationshipKind.OBJECT_ATTRIBUTE, GraphModel.Projection.INSTANCE,

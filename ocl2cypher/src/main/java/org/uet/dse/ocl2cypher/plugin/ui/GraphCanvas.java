@@ -1,7 +1,6 @@
 package org.uet.dse.ocl2cypher.plugin.ui;
 
 import javax.swing.*;
-import javax.swing.event.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.geom.*;
@@ -11,109 +10,108 @@ import org.uet.dse.ocl2cypher.graph.GraphModel;
 import org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter;
 import static org.uet.dse.ocl2cypher.plugin.ui.WorkbenchStyle.*;
 
+/** An incremental view: painting and picking only visit the visible subgraph. */
 final class GraphCanvas extends JPanel {
-    private static final double NODE_RADIUS = 14;
+    private static final int WIDTH = 150, HEIGHT = 52, BATCH_SIZE = 32;
+    private static final String HELP = "Click node: show neighbours | Drag: move / pan | Wheel: zoom";
+    private static final String[] ROLES = {"Class", "Attribute", "Object", "Value", "Model"};
     private static final Color[] COLORS = {
-            new Color(92, 190, 137), new Color(234, 129, 94),
-            new Color(104, 172, 215), new Color(199, 118, 190),
-            new Color(225, 190, 91), new Color(124, 196, 190)
+            new Color(104, 172, 235), new Color(100, 200, 178),
+            new Color(232, 181, 105), new Color(186, 153, 226), MUTED
     };
 
-    private final Map<String, Point2D.Double> nodePositions = new LinkedHashMap<>();
-    private final Set<String> visibleNodeKeys = new LinkedHashSet<>();
-    private final Set<String> expandedNodeKeys = new LinkedHashSet<>();
+    private static final class Vertex {
+        final String title;
+        final int role;
+        final Point2D.Double position;
+
+        Vertex(GraphModel.Node node, Point2D.Double position) {
+            this.position = position;
+            title = Neo4jExecutionAdapter.displayLabel(node);
+            role = node.labels().contains("UmlClass") ? 0
+                    : node.labels().contains("Attribute") ? 1
+                    : node.labels().contains("Object") ? 2
+                    : node.labels().contains("AttributeValue") ? 3 : 4;
+        }
+    }
+
+    private record Edge(GraphModel.Relationship relationship, Shape path,
+                        Point2D.Double tip, double angle, Point2D.Double caption) { }
+
+    private final Map<String, Vertex> vertices = new LinkedHashMap<>();
+    private final List<GraphModel.Relationship> visibleEdges = new ArrayList<>();
+    private final List<Edge> routes = new ArrayList<>();
     private GraphModel model;
-    private double zoom = 1;
-    private double panX;
-    private double panY;
-    private String selectedNode;
-    private String draggedNode;
+    private double zoom = 1, panX, panY;
+    private String selectedNode, draggedNode, hoveredNode;
     private GraphModel.Relationship draggedEdge;
-    private Point2D.Double dragOffset;
-    private Point2D.Double lastWorldPoint;
-    private Point panOrigin;
-    private Point pressOrigin;
-    private boolean dragMoved;
-    private boolean legend = true;
+    private Point pressOrigin, lastPoint;
+    private boolean dragMoved, routesDirty, legend = true;
+    private String status = "";
 
     GraphCanvas() {
         setBackground(EDITOR);
-        setToolTipText("Click a node to expand its neighbours; drag to move or pan");
-        ToolTipManager.sharedInstance().registerComponent(this);
+        setToolTipText(HELP);
         MouseAdapter mouse = new MouseAdapter() {
             @Override public void mousePressed(MouseEvent event) {
-                pressOrigin = event.getPoint();
+                if (!SwingUtilities.isLeftMouseButton(event)) return;
+                pressOrigin = lastPoint = event.getPoint();
                 dragMoved = false;
-                Point2D.Double world = screenToWorld(event.getPoint());
+                Point2D.Double world = screenToWorld(lastPoint);
                 draggedNode = findNode(world);
-                if (draggedNode != null) {
-                    selectedNode = draggedNode;
-                    Point2D.Double node = nodePositions.get(draggedNode);
-                    dragOffset = new Point2D.Double(node.x - world.x, node.y - world.y);
-                    setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
-                    return;
-                }
-                draggedEdge = findEdge(world);
-                if (draggedEdge != null) {
-                    lastWorldPoint = world;
-                    setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
-                    return;
-                }
-                panOrigin = event.getPoint();
-                setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            }
-
-            @Override public void mouseReleased(MouseEvent event) {
-                String clickedNode = draggedNode;
-                boolean expand = clickedNode != null && !dragMoved
-                        && SwingUtilities.isLeftMouseButton(event);
-                draggedNode = null;
-                draggedEdge = null;
-                dragOffset = null;
-                lastWorldPoint = null;
-                panOrigin = null;
-                pressOrigin = null;
-                if (expand) expandNode(clickedNode);
-                updateCursor(event.getPoint());
+                draggedEdge = draggedNode == null ? findEdge(world) : null;
+                if (draggedNode != null) selectedNode = draggedNode;
+                setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+                repaint();
             }
 
             @Override public void mouseDragged(MouseEvent event) {
-                if (pressOrigin != null && pressOrigin.distance(event.getPoint()) > 3) {
-                    dragMoved = true;
-                }
-                if (draggedNode != null) {
-                    Point2D.Double world = screenToWorld(event.getPoint());
-                    nodePositions.put(draggedNode, new Point2D.Double(
-                            world.x + dragOffset.x, world.y + dragOffset.y));
-                    repaint();
-                    return;
-                }
-                if (draggedEdge != null) {
-                    Point2D.Double world = screenToWorld(event.getPoint());
-                    double dx = world.x - lastWorldPoint.x;
-                    double dy = world.y - lastWorldPoint.y;
-                    moveNode(draggedEdge.sourceKey(), dx, dy);
+                if (lastPoint == null) return;
+                if (!dragMoved && pressOrigin.distance(event.getPoint()) <= 3) return;
+                dragMoved = true;
+                double dx = event.getX() - lastPoint.x, dy = event.getY() - lastPoint.y;
+                if (draggedNode != null) moveNode(draggedNode, dx / zoom, dy / zoom);
+                else if (draggedEdge != null) {
+                    moveNode(draggedEdge.sourceKey(), dx / zoom, dy / zoom);
                     if (!draggedEdge.sourceKey().equals(draggedEdge.targetKey())) {
-                        moveNode(draggedEdge.targetKey(), dx, dy);
+                        moveNode(draggedEdge.targetKey(), dx / zoom, dy / zoom);
                     }
-                    lastWorldPoint = world;
-                    repaint();
-                    return;
+                } else {
+                    panX += dx;
+                    panY += dy;
                 }
-                if (panOrigin != null) {
-                    panX += event.getX() - panOrigin.x;
-                    panY += event.getY() - panOrigin.y;
-                    panOrigin = event.getPoint();
-                    repaint();
-                }
+                lastPoint = event.getPoint();
+                repaint();
+            }
+
+            @Override public void mouseReleased(MouseEvent event) {
+                if (lastPoint == null) return;
+                if (!dragMoved && draggedNode != null) expandNode(draggedNode);
+                draggedNode = null;
+                draggedEdge = null;
+                lastPoint = pressOrigin = null;
+                mouseMoved(event);
+                repaint();
             }
 
             @Override public void mouseMoved(MouseEvent event) {
-                updateCursor(event.getPoint());
+                String node = findNode(screenToWorld(event.getPoint()));
+                if (!Objects.equals(node, hoveredNode)) {
+                    hoveredNode = node;
+                    repaint();
+                }
+                setCursor(Cursor.getPredefinedCursor(node == null
+                        ? Cursor.DEFAULT_CURSOR : Cursor.HAND_CURSOR));
             }
 
-            @Override public void mouseWheelMoved(java.awt.event.MouseWheelEvent event) {
-                zoomAt(event.getPoint(), Math.pow(1.08, -event.getPreciseWheelRotation()));
+            @Override public void mouseExited(MouseEvent event) {
+                hoveredNode = null;
+                setCursor(Cursor.getDefaultCursor());
+                repaint();
+            }
+
+            @Override public void mouseWheelMoved(MouseWheelEvent event) {
+                zoomAt(event.getPoint(), Math.pow(1.12, -event.getPreciseWheelRotation()));
             }
         };
         addMouseListener(mouse);
@@ -127,16 +125,69 @@ final class GraphCanvas extends JPanel {
     }
 
     void resetToSchema() {
-        visibleNodeKeys.clear();
-        expandedNodeKeys.clear();
-        nodePositions.clear();
-        selectedNode = null;
-        if (model != null) {
-            visibleNodeKeys.addAll(initialSchemaNodeKeys(model));
-            initializeLayout();
+        vertices.clear();
+        selectedNode = draggedNode = hoveredNode = null;
+        draggedEdge = null;
+        lastPoint = pressOrigin = null;
+        Set<String> keys = initialSchemaNodeKeys(model);
+        int columns = Math.max(1, (int) Math.ceil(Math.sqrt(keys.size()))), i = 0;
+        for (String key : keys) {
+            vertices.put(key, new Vertex(model.node(key),
+                    new Point2D.Double(i % columns * 230, i / columns * 150)));
+            i++;
         }
-        SwingUtilities.invokeLater(this::fit);
+        refreshVisibleEdges();
+        updateStatus("Click a class to explore attributes and instances");
+        fit();
+        if (getWidth() <= 1) SwingUtilities.invokeLater(this::fit);
+    }
+
+    private void expandNode(String key) {
+        List<String> neighbours = new ArrayList<>(hiddenNeighbourKeys(model, key, vertices.keySet()));
+        // Show schema declarations before potentially thousands of instance nodes.
+        neighbours.sort(Comparator.comparing((String neighbour) ->
+                model.node(neighbour).projection() != GraphModel.Projection.SCHEMA).thenComparing(neighbour -> neighbour));
+        int count = Math.min(BATCH_SIZE, neighbours.size());
+        Point2D.Double centre = vertices.get(key).position;
+        for (int i = 0; i < count; i++) {
+            String neighbour = neighbours.get(i);
+            vertices.put(neighbour, new Vertex(model.node(neighbour), expansionPosition(centre, i)));
+        }
+        refreshVisibleEdges();
+        int remaining = neighbours.size() - count;
+        updateStatus(remaining > 0 ? remaining + " more neighbours | Click this node again"
+                : count > 0 ? "Neighbours shown | Fit to see the full view" : "All neighbours already shown");
         repaint();
+    }
+
+    private Point2D.Double expansionPosition(Point2D.Double centre, int index) {
+        double angle = -Math.PI / 2 + Math.PI * 2 * (index % 8) / 8;
+        double radius = 230 + index / 8 * 170;
+        Point2D.Double candidate = new Point2D.Double();
+        boolean overlaps;
+        do {
+            candidate.setLocation(centre.x + Math.cos(angle) * radius,
+                    centre.y + Math.sin(angle) * radius * .8);
+            overlaps = vertices.values().stream().anyMatch(vertex ->
+                    Math.abs(vertex.position.x - candidate.x) < WIDTH + 24
+                            && Math.abs(vertex.position.y - candidate.y) < HEIGHT + 30);
+            radius += 100;
+        } while (overlaps);
+        return candidate;
+    }
+
+    private void refreshVisibleEdges() {
+        visibleEdges.clear();
+        if (model != null) for (GraphModel.Relationship edge : model.relationships()) {
+            if (vertices.containsKey(edge.sourceKey()) && vertices.containsKey(edge.targetKey())) visibleEdges.add(edge);
+        }
+        routesDirty = true;
+    }
+
+    private void updateStatus(String message) {
+        status = vertices.size() + " / " + (model == null ? 0 : model.nodes().size())
+                + " nodes | " + visibleEdges.size() + " edges | " + message;
+        getAccessibleContext().setAccessibleDescription(status);
     }
 
     void zoomBy(double factor) {
@@ -144,36 +195,31 @@ final class GraphCanvas extends JPanel {
     }
 
     private void zoomAt(Point anchor, double factor) {
-        double oldZoom = zoom;
-        double newZoom = Math.max(.25, Math.min(4.0, oldZoom * factor));
-        if (newZoom == oldZoom) return;
         Point2D.Double world = screenToWorld(anchor);
-        zoom = newZoom;
+        zoom = Math.max(.08, Math.min(3, zoom * factor));
         panX = anchor.x - getWidth() / 2.0 - world.x * zoom;
         panY = anchor.y - getHeight() / 2.0 - world.y * zoom;
         repaint();
     }
 
     void fit() {
-        if (nodePositions.isEmpty() || getWidth() <= 1 || getHeight() <= 1) {
+        Rectangle2D bounds = null;
+        for (Vertex vertex : vertices.values()) {
+            Rectangle2D card = cardBounds(vertex.position);
+            if (bounds == null) bounds = card;
+            else bounds.add(card);
+        }
+        refreshRoutes();
+        for (Edge edge : routes) bounds.add(edge.path().getBounds2D());
+        if (bounds == null || getWidth() <= 1 || getHeight() <= 1) {
             zoom = 1;
             panX = panY = 0;
-            repaint();
-            return;
+        } else {
+            zoom = Math.max(.08, Math.min(1.2, Math.min((getWidth() - 100.0) / bounds.getWidth(),
+                    (getHeight() - 140.0) / bounds.getHeight())));
+            panX = -bounds.getCenterX() * zoom;
+            panY = -bounds.getCenterY() * zoom;
         }
-        double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY;
-        double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY;
-        for (Point2D.Double point : nodePositions.values()) {
-            minX = Math.min(minX, point.x); minY = Math.min(minY, point.y);
-            maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y);
-        }
-        double graphWidth = Math.max(1, maxX - minX + NODE_RADIUS * 4);
-        double graphHeight = Math.max(1, maxY - minY + NODE_RADIUS * 4);
-        zoom = Math.max(.25, Math.min(3.0,
-                Math.min((getWidth() - 70.0) / graphWidth,
-                        (getHeight() - 70.0) / graphHeight)));
-        panX = -((minX + maxX) / 2.0) * zoom;
-        panY = -((minY + maxY) / 2.0) * zoom;
         repaint();
     }
 
@@ -184,279 +230,201 @@ final class GraphCanvas extends JPanel {
 
     @Override public String getToolTipText(MouseEvent event) {
         Point2D.Double world = screenToWorld(event.getPoint());
-        String nodeKey = findNode(world);
-        if (nodeKey != null && model != null) {
-            GraphModel.Node node = model.node(nodeKey);
-            return node == null ? nodeKey : Neo4jExecutionAdapter.displayLabel(node) + " — " + node.projection()
-                    + " — " + node.stableKey();
+        String key = findNode(world);
+        if (key != null) {
+            Vertex vertex = vertices.get(key);
+            return vertex.title + " \u2014 " + ROLES[vertex.role] + " \u2014 " + key;
         }
         GraphModel.Relationship edge = findEdge(world);
-        if (edge != null) return edge.physicalType() + ": " + edge.sourceKey()
-                + " → " + edge.targetKey();
-        return "Click a node to expand its neighbours; drag to move or pan; wheel to zoom";
+        return edge == null ? HELP : edge.physicalType() + ": " + edge.sourceKey() + " -> " + edge.targetKey();
     }
 
     @Override protected void paintComponent(Graphics graphics) {
         super.paintComponent(graphics);
         Graphics2D g = (Graphics2D) graphics.create();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
-                RenderingHints.VALUE_ANTIALIAS_ON);
-        if (model == null || nodePositions.isEmpty()) {
-            String text = model == null
-                    ? "Load a USE/SOIL snapshot to preview its property graph"
-                    : "This model has no schema nodes to display";
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        if (vertices.isEmpty()) {
             g.setColor(MUTED);
-            FontMetrics metrics = g.getFontMetrics();
-            g.drawString(text, (getWidth() - metrics.stringWidth(text)) / 2,
-                    Math.max(30, getHeight() / 2));
-            g.dispose();
-            return;
+            String hint = model == null ? "Load a USE/SOIL snapshot to explore the graph" : "No classes to display";
+            g.drawString(hint, Math.max(12, (getWidth() - g.getFontMetrics().stringWidth(hint)) / 2), getHeight() / 2);
+        } else {
+            AffineTransform screen = g.getTransform();
+            g.translate(getWidth() / 2.0 + panX, getHeight() / 2.0 + panY);
+            g.scale(zoom, zoom);
+            paintEdges(g);
+            paintNodes(g);
+            g.setTransform(screen);
+            paintOverlay(g);
         }
-
-        AffineTransform old = g.getTransform();
-        g.translate(getWidth() / 2.0 + panX, getHeight() / 2.0 + panY);
-        g.scale(zoom, zoom);
-        paintEdges(g);
-        paintNodes(g);
-        g.setTransform(old);
-        if (legend) paintLegend(g);
         g.dispose();
     }
 
-    private void paintEdges(Graphics2D g) {
-        boolean labelsVisible = zoom >= .65 && visibleRelationshipCount() <= 80;
-        for (GraphModel.Relationship edge : model.relationships()) {
-            Point2D.Double source = nodePositions.get(edge.sourceKey());
-            Point2D.Double target = nodePositions.get(edge.targetKey());
-            if (source == null || target == null) continue;
-            boolean selected = edge == draggedEdge;
-            g.setColor(selected ? ACCENT.brighter() : new Color(119, 124, 134, 165));
-            g.setStroke(new BasicStroke((float) ((selected ? 2.2 : 1.0) / zoom)));
-            drawArrow(g, source, target);
-            if (labelsVisible) paintEdgeLabel(g, edge, source, target);
-        }
-    }
-
     private void paintNodes(Graphics2D g) {
-        List<GraphModel.Node> nodes = new ArrayList<>(model.nodes());
-        nodes.sort(Comparator.comparing(GraphModel.Node::stableKey));
-        for (GraphModel.Node node : nodes) {
-            Point2D.Double point = nodePositions.get(node.stableKey());
-            if (point == null) continue;
-            Color color = COLORS[node.projection().ordinal() % COLORS.length];
-            Shape circle = new Ellipse2D.Double(point.x - NODE_RADIUS,
-                    point.y - NODE_RADIUS, NODE_RADIUS * 2, NODE_RADIUS * 2);
-            g.setColor(new Color(0, 0, 0, 90));
-            g.fill(new Ellipse2D.Double(point.x - NODE_RADIUS + 2,
-                    point.y - NODE_RADIUS + 3, NODE_RADIUS * 2, NODE_RADIUS * 2));
+        for (Map.Entry<String, Vertex> entry : vertices.entrySet()) {
+            Vertex vertex = entry.getValue();
+            Rectangle2D bounds = cardBounds(vertex.position);
+            if (!g.getClipBounds().intersects(bounds)) continue;
+            float x = (float) bounds.getX(), y = (float) bounds.getY();
+            boolean active = entry.getKey().equals(selectedNode) || entry.getKey().equals(hoveredNode);
+            Color color = COLORS[vertex.role];
+            Shape card = new RoundRectangle2D.Double(x, y, WIDTH, HEIGHT, 12, 12);
+            g.setColor(active ? SURFACE.brighter() : SURFACE);
+            g.fill(card);
+            g.setColor(active ? color : BORDER);
+            g.setStroke(new BasicStroke((float) ((active ? 1.8 : 1) / zoom)));
+            g.draw(card);
             g.setColor(color);
-            g.fill(circle);
-            boolean selected = node.stableKey().equals(selectedNode)
-                    || node.stableKey().equals(draggedNode);
-            g.setColor(selected ? Color.WHITE : color.brighter());
-            g.setStroke(new BasicStroke((float) ((selected
-                    ? 2.3 : 1.0) / zoom)));
-            g.draw(circle);
-            String label = Neo4jExecutionAdapter.displayLabel(node);
-            if (label.length() > 15) label = label.substring(0, 14) + "…";
-            g.setFont(g.getFont().deriveFont((float) (9 / Math.max(.65, zoom))));
+            g.fillRoundRect((int) x + 1, (int) y + 12, 3, HEIGHT - 24, 3, 3);
+            g.setFont(getFont().deriveFont(Font.PLAIN, 10f));
+            g.drawString(ROLES[vertex.role].toUpperCase(Locale.ROOT), x + 13, y + 17);
             g.setColor(TEXT);
-            FontMetrics metrics = g.getFontMetrics();
-            g.drawString(label, (float) (point.x - metrics.stringWidth(label) / 2.0),
-                    (float) (point.y + NODE_RADIUS + 12 / zoom));
+            g.setFont(getFont().deriveFont(Font.BOLD, 13f));
+            g.drawString(elide(g, vertex.title, WIDTH - 26), x + 13, y + 37);
         }
     }
 
-    private void expandNode(String nodeKey) {
-        if (model == null || nodeKey == null || !visibleNodeKeys.contains(nodeKey)) return;
-        selectedNode = nodeKey;
-        if (!expandedNodeKeys.add(nodeKey)) {
-            repaint();
-            return;
+    private void paintEdges(Graphics2D g) {
+        refreshRoutes();
+        for (Edge edge : routes) {
+            boolean active = edge.relationship() == draggedEdge;
+            g.setColor(active ? ACCENT.brighter() : new Color(111, 122, 141));
+            g.setStroke(new BasicStroke((float) ((active ? 2 : 1.2) / zoom)));
+            g.draw(edge.path());
+            Point2D.Double tip = edge.tip();
+            double angle = edge.angle();
+            Path2D arrow = new Path2D.Double();
+            arrow.moveTo(tip.x, tip.y);
+            arrow.lineTo(tip.x - Math.cos(angle - .45) * 9, tip.y - Math.sin(angle - .45) * 9);
+            arrow.lineTo(tip.x - Math.cos(angle + .45) * 9, tip.y - Math.sin(angle + .45) * 9);
+            arrow.closePath();
+            g.fill(arrow);
+            if (zoom < .65 || (routes.size() > 24 && !active)) continue;
+            g.setFont(getFont().deriveFont(10f));
+            String label = elide(g, edge.relationship().properties().getOrDefault("targetRole", edge.relationship().physicalType()), 130);
+            int width = g.getFontMetrics().stringWidth(label);
+            float x = (float) edge.caption().x - width / 2f, y = (float) edge.caption().y;
+            g.setColor(EDITOR);
+            g.fillRoundRect((int) x - 4, (int) y - 11, width + 8, 16, 5, 5);
+            g.setColor(MUTED);
+            g.drawString(label, x, y);
         }
-
-        List<String> neighbours = hiddenNeighbourKeys(model, nodeKey, visibleNodeKeys);
-        Point2D.Double centre = nodePositions.getOrDefault(nodeKey,
-                new Point2D.Double(0, 0));
-        int index = 0;
-        int total = neighbours.size();
-        for (String neighbour : neighbours) {
-            if (!hasNode(neighbour)) continue;
-            visibleNodeKeys.add(neighbour);
-            nodePositions.put(neighbour,
-                    expansionPosition(centre, index++, Math.max(1, total)));
-        }
-        SwingUtilities.invokeLater(this::fit);
-        repaint();
     }
 
-    private boolean hasNode(String stableKey) {
-        return model.nodes().stream().anyMatch(node -> node.stableKey().equals(stableKey));
-    }
-
-    private Point2D.Double expansionPosition(Point2D.Double centre, int index, int total) {
-        int ring = index / 8;
-        int ringIndex = index % 8;
-        int ringCount = Math.min(8, total - ring * 8);
-        double angle = -Math.PI / 2 + Math.PI * 2 * ringIndex / Math.max(1, ringCount);
-        double radius = 72 + ring * 54;
-        Point2D.Double candidate = new Point2D.Double();
-        for (int attempt = 0; attempt < 6; attempt++) {
-            candidate.setLocation(centre.x + Math.cos(angle) * radius,
-                    centre.y + Math.sin(angle) * radius);
-            boolean overlaps = false;
-            for (Point2D.Double point : nodePositions.values()) {
-                if (point.distance(candidate) < NODE_RADIUS * 3.1) {
-                    overlaps = true;
-                    break;
-                }
+    /** Rebuild curves only when a node moves or visibility changes. */
+    private void refreshRoutes() {
+        if (!routesDirty) return;
+        routes.clear();
+        Map<List<String>, List<GraphModel.Relationship>> groups = new LinkedHashMap<>();
+        for (GraphModel.Relationship edge : visibleEdges) {
+            List<String> pair = edge.sourceKey().compareTo(edge.targetKey()) <= 0
+                    ? List.of(edge.sourceKey(), edge.targetKey()) : List.of(edge.targetKey(), edge.sourceKey());
+            groups.computeIfAbsent(pair, unused -> new ArrayList<>()).add(edge);
+        }
+        for (List<GraphModel.Relationship> group : groups.values()) for (int i = 0; i < group.size(); i++) {
+            GraphModel.Relationship edge = group.get(i);
+            Point2D.Double source = vertices.get(edge.sourceKey()).position, target = vertices.get(edge.targetKey()).position;
+            Point2D.Double control, start, tip, caption;
+            Shape path;
+            if (source == target) {
+                start = new Point2D.Double(source.x - WIDTH / 2.0, source.y + 14);
+                tip = new Point2D.Double(start.x, source.y - 14);
+                double left = start.x - 100 - i * 36;
+                path = new CubicCurve2D.Double(start.x, start.y, left, start.y + 60, left, tip.y - 60, tip.x, tip.y);
+                control = new Point2D.Double(left, tip.y - 60);
+                caption = new Point2D.Double(start.x + .75 * (left - start.x), source.y - 4);
+            } else {
+                double dx = target.x - source.x, dy = target.y - source.y, length = Math.hypot(dx, dy);
+                double bend = (i - (group.size() - 1) / 2.0) * 65;
+                if (edge.sourceKey().compareTo(edge.targetKey()) > 0) bend = -bend;
+                control = new Point2D.Double((source.x + target.x) / 2 - dy / Math.max(1, length) * bend,
+                        (source.y + target.y) / 2 + dx / Math.max(1, length) * bend);
+                start = boundary(source, control);
+                tip = boundary(target, control);
+                path = new QuadCurve2D.Double(start.x, start.y, control.x, control.y, tip.x, tip.y);
+                caption = new Point2D.Double((start.x + 2 * control.x + tip.x) / 4, (start.y + 2 * control.y + tip.y) / 4 - 4);
             }
-            if (!overlaps) break;
-            radius += 30;
+            routes.add(new Edge(edge, path, tip, Math.atan2(tip.y - control.y, tip.x - control.x), caption));
         }
-        return candidate;
+        routesDirty = false;
     }
 
-    private long visibleRelationshipCount() {
-        return model.relationships().stream()
-                .filter(edge -> visibleNodeKeys.contains(edge.sourceKey())
-                        && visibleNodeKeys.contains(edge.targetKey()))
-                .count();
+    private void paintOverlay(Graphics2D g) {
+        g.setFont(getFont().deriveFont(11f));
+        if (legend) {
+            g.setColor(MUTED);
+            g.drawString("CLASS OVERVIEW / NEIGHBOURHOOD", 16, 23);
+            int x = 16;
+            for (int i = 0; i < ROLES.length; i++) {
+                g.setColor(COLORS[i]);
+                g.fillOval(x, 35, 6, 6);
+                g.drawString(ROLES[i], x + 11, 41);
+                x += g.getFontMetrics().stringWidth(ROLES[i]) + 27;
+            }
+        }
+        g.setColor(EDITOR);
+        g.fillRect(0, getHeight() - 45, getWidth(), 45);
+        g.setColor(MUTED);
+        g.drawString(elide(g, status, getWidth() - 24), 12, getHeight() - 27);
+        g.drawString(elide(g, HELP, getWidth() - 24), 12, getHeight() - 10);
     }
 
-    private void initializeLayout() {
-        List<GraphModel.Node> nodes = model.nodes().stream()
-                .filter(node -> visibleNodeKeys.contains(node.stableKey()))
-                .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-        nodes.sort(Comparator.comparing(GraphModel.Node::stableKey));
-        int count = Math.max(1, nodes.size());
-        double baseRadius = Math.max(90, Math.sqrt(count) * 34);
-        for (int i = 0; i < nodes.size(); i++) {
-            double angle = -Math.PI / 2 + Math.PI * 2 * i / count;
-            double ring = baseRadius * (.72 + .28 * ((i % 3) / 2.0));
-            nodePositions.put(nodes.get(i).stableKey(), new Point2D.Double(
-                    Math.cos(angle) * ring, Math.sin(angle) * ring * .72));
-        }
+    private static String elide(Graphics2D g, String text, int width) {
+        if (g.getFontMetrics().stringWidth(text) <= width) return text;
+        int end = text.length();
+        while (end > 0 && g.getFontMetrics().stringWidth(text.substring(0, end) + "\u2026") > width) end--;
+        return text.substring(0, end) + "\u2026";
+    }
+
+    private static Rectangle2D cardBounds(Point2D point) {
+        return new Rectangle2D.Double(point.getX() - WIDTH / 2.0, point.getY() - HEIGHT / 2.0, WIDTH, HEIGHT);
+    }
+
+    private static Point2D.Double boundary(Point2D.Double centre, Point2D.Double toward) {
+        double dx = toward.x - centre.x, dy = toward.y - centre.y;
+        double scale = 1 / Math.max(1e-6, Math.max(Math.abs(dx) / (WIDTH / 2.0), Math.abs(dy) / (HEIGHT / 2.0)));
+        return new Point2D.Double(centre.x + dx * scale, centre.y + dy * scale);
     }
 
     private Point2D.Double screenToWorld(Point point) {
-        return new Point2D.Double(
-                (point.x - getWidth() / 2.0 - panX) / zoom,
-                (point.y - getHeight() / 2.0 - panY) / zoom);
+        return new Point2D.Double((point.x - getWidth() / 2.0 - panX) / zoom, (point.y - getHeight() / 2.0 - panY) / zoom);
     }
 
     private String findNode(Point2D point) {
-        String nearest = null;
-        double nearestDistance = NODE_RADIUS + 4 / zoom;
-        for (Map.Entry<String, Point2D.Double> entry : nodePositions.entrySet()) {
-            double distance = entry.getValue().distance(point);
-            if (distance <= nearestDistance) {
-                nearest = entry.getKey();
-                nearestDistance = distance;
-            }
+        for (Map.Entry<String, Vertex> entry : vertices.entrySet()) {
+            if (cardBounds(entry.getValue().position).contains(point)) return entry.getKey();
         }
-        return nearest;
+        return null;
     }
 
     private GraphModel.Relationship findEdge(Point2D point) {
-        if (model == null) return null;
-        GraphModel.Relationship nearest = null;
-        double nearestDistance = 7 / zoom;
-        for (GraphModel.Relationship edge : model.relationships()) {
-            Point2D.Double source = nodePositions.get(edge.sourceKey());
-            Point2D.Double target = nodePositions.get(edge.targetKey());
-            if (source == null || target == null) continue;
-            double distance = Line2D.ptSegDist(source.x, source.y, target.x, target.y,
-                    point.getX(), point.getY());
-            if (distance <= nearestDistance) {
-                nearest = edge;
-                nearestDistance = distance;
-            }
+        refreshRoutes();
+        for (Edge edge : routes) {
+            if (new BasicStroke((float) (10 / zoom)).createStrokedShape(edge.path()).contains(point)) return edge.relationship();
         }
-        return nearest;
+        return null;
     }
 
     private void moveNode(String key, double dx, double dy) {
-        Point2D.Double point = nodePositions.get(key);
-        if (point != null) point.setLocation(point.x + dx, point.y + dy);
-    }
-
-    private void updateCursor(Point point) {
-        Point2D.Double world = screenToWorld(point);
-        boolean movable = findNode(world) != null || findEdge(world) != null;
-        setCursor(Cursor.getPredefinedCursor(movable
-                ? Cursor.MOVE_CURSOR : Cursor.DEFAULT_CURSOR));
-    }
-
-    private static void drawArrow(Graphics2D g, Point2D.Double source,
-                                  Point2D.Double target) {
-        g.draw(new Line2D.Double(source, target));
-        double angle = Math.atan2(target.y - source.y, target.x - source.x);
-        double tipX = target.x - Math.cos(angle) * NODE_RADIUS;
-        double tipY = target.y - Math.sin(angle) * NODE_RADIUS;
-        Path2D arrow = new Path2D.Double();
-        arrow.moveTo(tipX, tipY);
-        arrow.lineTo(tipX - Math.cos(angle - .48) * 7,
-                tipY - Math.sin(angle - .48) * 7);
-        arrow.lineTo(tipX - Math.cos(angle + .48) * 7,
-                tipY - Math.sin(angle + .48) * 7);
-        arrow.closePath();
-        g.fill(arrow);
-    }
-
-    private static void paintEdgeLabel(Graphics2D g, GraphModel.Relationship edge,
-                                       Point2D.Double source, Point2D.Double target) {
-        String label = edge.physicalType();
-        if (label.length() > 18) label = label.substring(0, 17) + "…";
-        float x = (float) ((source.x + target.x) / 2.0);
-        float y = (float) ((source.y + target.y) / 2.0 - 3);
-        g.setFont(g.getFont().deriveFont(7.5f));
-        g.setColor(MUTED);
-        g.drawString(label, x, y);
-    }
-
-    private void paintLegend(Graphics2D g) {
-        int x = Math.max(6, getWidth() - 137), y = 7;
-        g.setColor(new Color(25, 27, 31, 220));
-        g.fillRoundRect(x, y, 130, 91, 5, 5);
-        g.setColor(TEXT);
-        g.setFont(g.getFont().deriveFont(Font.BOLD, 9f));
-        g.drawString("Projection", x + 7, y + 13);
-        GraphModel.Projection[] projections = GraphModel.Projection.values();
-        g.setFont(g.getFont().deriveFont(8f));
-        for (int i = 0; i < projections.length; i++) {
-            g.setColor(COLORS[i]);
-            g.fillOval(x + 8, y + 20 + i * 10, 7, 7);
-            g.setColor(MUTED);
-            g.drawString(projections[i].name(), x + 20, y + 27 + i * 10);
-        }
-        g.drawString("Click node = expand", x + 7, y + 70);
-        g.drawString("Visible " + visibleNodeKeys.size() + "/" + model.nodes().size(),
-                x + 7, y + 82);
+        Point2D.Double position = vertices.get(key).position;
+        position.setLocation(position.x + dx, position.y + dy);
+        routesDirty = true;
     }
 
     static Set<String> initialSchemaNodeKeys(GraphModel model) {
         Set<String> keys = new LinkedHashSet<>();
-        if (model == null) return keys;
-        model.nodes().stream()
-                .filter(node -> node.projection() == GraphModel.Projection.SCHEMA)
-                .map(GraphModel.Node::stableKey)
-                .sorted()
-                .forEach(keys::add);
+        if (model != null) model.nodes().stream()
+                .filter(node -> node.projection() == GraphModel.Projection.SCHEMA && node.labels().contains("UmlClass"))
+                .map(GraphModel.Node::stableKey).sorted().forEach(keys::add);
         return keys;
     }
 
-    static List<String> hiddenNeighbourKeys(GraphModel model, String nodeKey,
-                                             Set<String> visibleNodeKeys) {
+    static List<String> hiddenNeighbourKeys(GraphModel model, String nodeKey, Set<String> visibleNodeKeys) {
         if (model == null || nodeKey == null || visibleNodeKeys == null) return List.of();
         Set<String> neighbours = new TreeSet<>();
-        for (GraphModel.Relationship relationship : model.relationships()) {
-            if (relationship.sourceKey().equals(nodeKey)) {
-                neighbours.add(relationship.targetKey());
-            }
-            if (relationship.targetKey().equals(nodeKey)) {
-                neighbours.add(relationship.sourceKey());
-            }
+        for (GraphModel.Relationship edge : model.relationships()) {
+            if (edge.sourceKey().equals(nodeKey)) neighbours.add(edge.targetKey());
+            if (edge.targetKey().equals(nodeKey)) neighbours.add(edge.sourceKey());
         }
         neighbours.removeAll(visibleNodeKeys);
         return List.copyOf(neighbours);

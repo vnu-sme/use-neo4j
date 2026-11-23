@@ -36,8 +36,7 @@ class CarRentalNeo4jReplayTest {
             if (setupFailure != null) return org.uet.dse.ocl2cypher.diagnostics.Result.failure(
                     org.uet.dse.ocl2cypher.diagnostics.Stage.EXECUTION, "EXECUTION_FAILED",
                     "Shared graph setup failed: " + setupFailure.getMessage());
-            return org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter.execute(
-                    session, request.artifact(), request.extraParameters(), request.graph());
+            return org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter.execute(session, request.serialized(), request.extraParameters(), request.graph());
         }
         public synchronized void close() {
             try {

@@ -1,12 +1,16 @@
 package org.uet.dse.ocl2cypher.qcyp;
 
+import org.uet.dse.ocl2cypher.qcyp.QNode;
+
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import org.uet.dse.ocl2cypher.support.CapabilityEvidence;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.List;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.api.ValueQueryRequest;
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
 import org.uet.dse.ocl2cypher.core.CoreDeclaration;
 import org.uet.dse.ocl2cypher.core.CoreExpr;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
@@ -110,14 +114,14 @@ public final class QWellFormednessCorpus {
     }
 
     private static void requireTranslatedValue(SchemaModel schema, String source) {
-        var frontend = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextual(source, "Person"), schema);
+        var frontend = ExpressionChecks.parse(
+                Request.contextual(source, "Person"), schema);
         if (frontend.isFailure()) throw new AssertionError(source + " frontend: " + frontend.diagnostics());
-        var core = CoreLowering.lowerValueQuery(schema, frontend.value());
+        var core = ExpressionChecks.lower(schema, frontend.value());
         if (core.isFailure()) throw new AssertionError(source + " lowering: " + core.diagnostics());
         List<CoreValidator.Error> coreErrors = CoreValidator.validate(schema, core.value());
         if (!coreErrors.isEmpty()) throw new AssertionError(source + " Core WF: " + coreErrors);
-        var query = QCypTranslator.translate(core.value());
+        var query = ExpressionChecks.translate(core.value());
         if (query.isFailure()) throw new AssertionError(source + " translation: " + query.diagnostics());
         requireValid(query.value());
     }
@@ -130,7 +134,7 @@ public final class QWellFormednessCorpus {
         if (core.isFailure()) throw new AssertionError(source + " lowering: " + core.diagnostics());
         List<CoreValidator.Error> coreErrors = CoreValidator.validate(schema, core.value());
         if (!coreErrors.isEmpty()) throw new AssertionError(source + " Core WF: " + coreErrors);
-        var query = QCypTranslator.translate(core.value());
+        var query = ExpressionChecks.translate(core.value());
         if (query.isFailure()) throw new AssertionError(source + " translation: " + query.diagnostics());
         requireValid(query.value());
     }
@@ -148,21 +152,11 @@ public final class QWellFormednessCorpus {
     }
 
     private static QQuery value(QNode.QExpr expression) {
-        QQuery.QResultShape shape = expression.type.kind() == OclType.Kind.SET
-                ? QQuery.QResultShape.SET
-                : expression.type.kind() == OclType.Kind.BAG
-                        ? QQuery.QResultShape.BAG : QQuery.QResultShape.SCALAR;
-        return new QQuery(expression, null, shape, QQuery.QueryMode.VALUE,
-                expression.type, null, null, false);
+        return ExpressionChecks.invariant(expression, null, null);
     }
 
     private static QQuery valuePlan(QNode.QPlan plan) {
-        QQuery.QResultShape shape = plan.type.kind() == OclType.Kind.SET
-                ? QQuery.QResultShape.SET
-                : plan.type.kind() == OclType.Kind.BAG
-                        ? QQuery.QResultShape.BAG : QQuery.QResultShape.SCALAR;
-        return new QQuery(null, plan, shape, QQuery.QueryMode.VALUE,
-                plan.type, null, null, false);
+        return ExpressionChecks.invariant(new QNode.QExpr.Materialize(plan.span, plan), null, null);
     }
 
     private static QNode.QExpr.Constant integer(long value) {

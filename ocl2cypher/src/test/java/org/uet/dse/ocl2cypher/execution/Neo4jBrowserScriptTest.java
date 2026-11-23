@@ -20,7 +20,7 @@ class Neo4jBrowserScriptTest {
         var parameters = List.of(
                 generated("__oclModelKey", "Physical:ModelKey", "demo-model"),
                 generated("__oclContextClassKey", "Physical:ClassKey", "Person"),
-                generated("__oclRole_2", "Physical:Role", "ObjectInstanceOf"));
+                generated("__oclRole_2", "Physical:Role", "InstanceOf"));
         var query = new CypherAst.CypherQuery(List.of(new CypherAst.ReturnClause(false,
                 List.of(
                         item("__oclModelKey", "result"),
@@ -28,13 +28,12 @@ class Neo4jBrowserScriptTest {
                         item("__oclRole_2", "role")))), true);
         var artifact = artifact(query, parameters);
 
-        String script = Neo4jBrowserScript.selfContained(
-                Serializer.serialize(artifact), artifact, graph);
+        String script = Neo4jBrowserScript.selfContained(Serializer.serialize(artifact), graph);
 
         assertFalse(script.contains("$__ocl"));
         assertTrue(script.contains("'demo-model'"));
         assertTrue(script.contains("'" + GraphKey.clazz("demo-model", "Person") + "'"));
-        assertTrue(script.contains("'ObjectInstanceOf'"));
+        assertTrue(script.contains("'InstanceOf'"));
     }
 
     @Test
@@ -53,8 +52,7 @@ class Neo4jBrowserScriptTest {
         var query = new CypherAst.CypherQuery(List.of(new CypherAst.ReturnClause(false,
                 List.of(item("limit", "result")))), true);
         var artifact = artifact(query, List.of(parameter));
-        assertThrows(IllegalArgumentException.class, () -> Neo4jBrowserScript.selfContained(
-                Serializer.serialize(artifact), artifact, new GraphModel("model")));
+        assertThrows(IllegalArgumentException.class, () -> Neo4jBrowserScript.selfContained(Serializer.serialize(artifact), new GraphModel("model")));
     }
 
     private static CypherAst.QueryParameter generated(String name, String type, String value) {

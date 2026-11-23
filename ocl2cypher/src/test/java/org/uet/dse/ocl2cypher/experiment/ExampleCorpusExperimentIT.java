@@ -30,6 +30,7 @@ import org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter;
 import org.uet.dse.ocl2cypher.execution.UseEvaluationAdapter;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
 import org.uet.dse.ocl2cypher.input.ModelInputCompiler;
+import org.uet.dse.ocl2cypher.cypher.CypherAstWellFormednessValidator;
 import org.uet.dse.ocl2cypher.input.SourceInvariant;
 import org.uet.dse.ocl2cypher.input.UseSoilInput;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
@@ -224,6 +225,12 @@ final class ExampleCorpusExperimentIT {
             if (built.isFailure()) {
                 throw new IllegalStateException(built.primaryDiagnostic().toString());
             }
+            var representation = org.uet.dse.ocl2cypher.graph.ValidRepChecker.check(
+                    input.schema(), input.snapshot(), built.value().graph());
+            if (representation.isFailure()) {
+                throw new IllegalStateException("graph postcondition: "
+                        + representation.primaryDiagnostic());
+            }
             graphNodeCount = built.value().graph().nodes().size();
             graphRelationshipCount = built.value().graph().relationships().size();
 
@@ -276,6 +283,7 @@ final class ExampleCorpusExperimentIT {
                         failures.add(experimentKey + ": expected rejection "
                                 + expectedRejection + " but compilation succeeded");
                     }
+                    CypherAstWellFormednessValidator.validate(compiled.value().cypherAst());
                     admitted++;
 
                     Set<String> coreIds = Set.copyOf(CoreInterpreter.violations(
@@ -308,9 +316,7 @@ final class ExampleCorpusExperimentIT {
                     long neo4jNanos = 0;
                     if (live) {
                         long neo4jStarted = System.nanoTime();
-                        var executed = Neo4jExecutionAdapter.execute(session,
-                                compiled.value().cypherAst(), Map.of(),
-                                compiled.value().graph().graph());
+                        var executed = Neo4jExecutionAdapter.execute(session, compiled.value().serializedCypher(), Map.of(), compiled.value().graph().graph());
                         neo4jNanos = System.nanoTime() - neo4jStarted;
                         if (executed.isFailure()) {
                             liveStatus = "ERROR";

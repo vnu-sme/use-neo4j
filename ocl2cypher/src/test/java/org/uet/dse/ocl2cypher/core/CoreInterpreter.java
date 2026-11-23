@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.core;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.math.BigDecimal;
 import org.uet.dse.ocl2cypher.runtime.ExactReal;
 import java.math.BigInteger;
@@ -28,9 +30,14 @@ public final class CoreInterpreter {
     private CoreInterpreter() {
     }
 
-    /** Evaluate one {@link CoreUnit}'s body with one binding of its self variable. */
     public static OclValue evalUnit(SchemaModel sm, Snapshot sn,
-                                    CoreUnit unit, Env env) {
+                                    ExpressionChecks.CoreExpression expression, Env env) {
+        return eval(sm, sn, env, expression.body());
+    }
+
+    /** Evaluate one {@link CoreInvariant}'s body with one binding of its self variable. */
+    public static OclValue evalUnit(SchemaModel sm, Snapshot sn,
+                                    CoreInvariant unit, Env env) {
         return eval(sm, sn, env, unit.body());
     }
 

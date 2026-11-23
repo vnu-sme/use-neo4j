@@ -18,9 +18,60 @@ import org.uet.dse.ocl2cypher.runtime.OclType;
  * single tagged collection value has to keep the whole-collection bottom, not an
  * empty collection, when row sources were missing.
  */
-public final class QNode {
+public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
 
-    private QNode() {
+    /** Structural children in source order; declaration identities are not children. */
+    default List<? extends QNode> children() {
+        return switch (this) {
+            case QExpr.Variable x -> List.of();
+            case QExpr.Parameter x -> List.of();
+            case QExpr.Bottom x -> List.of();
+            case QExpr.Constant x -> List.of();
+            case QExpr.Coerce x -> List.of(x.source);
+            case QExpr.Let x -> List.of(x.value, x.body);
+            case QExpr.IfExpr x -> List.of(x.condition, x.thenExpr, x.elseExpr);
+            case QExpr.ReadAttribute x -> List.of(x.source);
+            case QExpr.NavigateOne x -> sourceAndQualifiers(x.source, x.qualifiers);
+            case QExpr.TypeTest x -> List.of(x.source);
+            case QExpr.TypeCast x -> List.of(x.source);
+            case QExpr.Unary x -> List.of(x.operand);
+            case QExpr.Binary x -> List.of(x.left, x.right);
+            case QExpr.Exists3 x -> List.of(x.source, x.predicate);
+            case QExpr.ForAll3 x -> List.of(x.source, x.predicate);
+            case QExpr.CollectionLiteral x -> x.elements;
+            case QExpr.IncludesFamily x -> List.of(x.source, x.element);
+            case QExpr.CountFamily x -> x.element == null
+                    ? List.of(x.source) : List.of(x.source, x.element);
+            case QExpr.SetAlgebra x -> List.of(x.left, x.right);
+            case QExpr.Materialize x -> List.of(x.plan);
+            case QPlan.FromCollection x -> List.of(x.collection);
+            case QPlan.ScanClass x -> List.of();
+            case QPlan.NavigateMany x -> sourceAndQualifiers(x.source, x.qualifiers);
+            case QPlan.Filter x -> List.of(x.source, x.predicate);
+            case QPlan.Collect x -> List.of(x.source, x.body);
+            case QPlan.Distinct x -> List.of(x.source);
+            case QPlan.PlanLet x -> List.of(x.value, x.body);
+        };
+    }
+
+    private static List<QExpr> sourceAndQualifiers(QExpr source, List<QExpr> qualifiers) {
+        var children = new java.util.ArrayList<QExpr>(qualifiers.size() + 1);
+        children.add(source);
+        children.addAll(qualifiers);
+        return children;
+    }
+
+    /** Count uses of a declaration by identity, stopping once bind-once is required. */
+    static int referenceCount(QNode node, CoreDeclaration declaration) {
+        if (node instanceof QExpr.Variable variable) {
+            return variable.declaration == declaration ? 1 : 0;
+        }
+        int count = 0;
+        for (QNode child : node.children()) {
+            count += referenceCount(child, declaration);
+            if (count >= 2) return 2;
+        }
+        return count;
     }
 
     public enum QKind {
@@ -67,7 +118,7 @@ public final class QNode {
 
     // ---- QExpr ----------------------------------------------------------
 
-    public abstract static sealed class QExpr
+    public abstract static sealed class QExpr implements QNode
             permits QExpr.Variable, QExpr.Parameter, QExpr.Bottom, QExpr.Constant, QExpr.Coerce,
                     QExpr.Let, QExpr.IfExpr, QExpr.ReadAttribute, QExpr.NavigateOne,
                     QExpr.TypeTest, QExpr.TypeCast, QExpr.Unary, QExpr.Binary,
@@ -124,12 +175,7 @@ public final class QNode {
                 this.literalValue = Objects.requireNonNull(literalValue, "literal");
             }
 
-            @Override public QKind kind() {
-                if (type.equals(OclType.BOOLEAN)) return QKind.CONSTANT;
-                if (type.equals(OclType.INTEGER)) return QKind.CONSTANT;
-                if (type.equals(OclType.REAL)) return QKind.CONSTANT;
-                return QKind.CONSTANT;
-            }
+            @Override public QKind kind() { return QKind.CONSTANT; }
         }
 
         public static final class Coerce extends QExpr {
@@ -430,7 +476,7 @@ public final class QNode {
 
     // ---- QPlan ----------------------------------------------------------
 
-    public abstract static sealed class QPlan
+    public abstract static sealed class QPlan implements QNode
             permits QPlan.FromCollection, QPlan.ScanClass, QPlan.NavigateMany,
                     QPlan.Filter, QPlan.Collect, QPlan.Distinct, QPlan.PlanLet {
         public final SourceSpan span;

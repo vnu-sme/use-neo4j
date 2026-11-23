@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import org.uet.dse.ocl2cypher.support.CapabilityEvidence;
 
 import java.math.BigInteger;
@@ -7,7 +9,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.api.ValueQueryRequest;
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
@@ -23,7 +25,7 @@ import org.uet.dse.ocl2cypher.source.model.UmlClass;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.uet.dse.ocl2cypher.cypher.CypherAst.*;
 
-/** Production refinement witnesses for R-4, evaluated before the public validator. */
+/** R-4 structural postconditions checked independently on production artifacts. */
 class R4WellFormednessRefinementTest {
 
     @Test
@@ -63,7 +65,7 @@ class R4WellFormednessRefinementTest {
         GraphModel graph = GraphBuilder.build(schema,
                 Snapshot.builder().object("p", "Person").build()).value().graph();
         QQuery query = violationQuery("context Person inv Always: true", schema);
-        var artifact = Realization.constructWithoutValidation(query, graph,
+        var artifact = Realization.realize(query, graph,
                 Dialect.CYPHER_5);
         assertTrue(artifact.isSuccess(), () -> artifact.diagnostics().toString());
         assertEquals(ResultShape.IDS, artifact.value().contract().shape());
@@ -110,18 +112,11 @@ class R4WellFormednessRefinementTest {
 
     private static void verifyConstruction(QQuery query, GraphModel graph, String label,
                                            AtomicInteger successCount) {
-        var unchecked = Realization.constructWithoutValidation(query, graph, Dialect.CYPHER_5);
-        var checked = Realization.realize(query, graph, Dialect.CYPHER_5);
-        assertEquals(unchecked.isSuccess(), checked.isSuccess(), label);
-        if (unchecked.isFailure()) {
-            assertEquals(unchecked.primaryDiagnostic().code(),
-                    checked.primaryDiagnostic().code(), label);
-            return;
-        }
+        var constructed = Realization.realize(query, graph, Dialect.CYPHER_5);
+        if (constructed.isFailure()) return;
         successCount.incrementAndGet();
-        assertDoesNotThrow(() -> CypherAstWellFormednessValidator.validate(unchecked.value()),
+        assertDoesNotThrow(() -> CypherAstWellFormednessValidator.validate(constructed.value()),
                 label);
-        assertEquals(unchecked.value(), checked.value(), label);
     }
 
     private static QQuery violationQuery(String source, SchemaModel schema) {
@@ -130,18 +125,18 @@ class R4WellFormednessRefinementTest {
         var document = frontend.value().get(0);
         var core = CoreLowering.lower(schema, document, document.constraints.get(0));
         assertTrue(core.isSuccess(), () -> core.diagnostics().toString());
-        var query = QCypTranslator.translate(core.value());
+        var query = ExpressionChecks.translate(core.value());
         assertTrue(query.isSuccess(), () -> query.diagnostics().toString());
         return query.value();
     }
 
     private static QQuery valueQuery(String source, SchemaModel schema) {
-        var frontend = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextual(source, "Person"), schema);
+        var frontend = ExpressionChecks.parse(
+                Request.contextual(source, "Person"), schema);
         assertTrue(frontend.isSuccess(), () -> frontend.diagnostics().toString());
-        var core = CoreLowering.lowerValueQuery(schema, frontend.value());
+        var core = ExpressionChecks.lower(schema, frontend.value());
         assertTrue(core.isSuccess(), () -> core.diagnostics().toString());
-        var query = QCypTranslator.translate(core.value());
+        var query = ExpressionChecks.translate(core.value());
         assertTrue(query.isSuccess(), () -> query.diagnostics().toString());
         return query.value();
     }

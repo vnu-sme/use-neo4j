@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.math.BigInteger;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.core.CoreExpr;
@@ -47,7 +49,6 @@ class IntegerExtendedCertificateTest {
         Neo4jCypherParserGate.assertParses(Serializer.cypherText(result.value()));
     }
     private static org.uet.dse.ocl2cypher.diagnostics.Result<CypherAst.GeneratedArtifact> realize(QNode.QExpr e) {
-        return Realization.realize(new QQuery(e, null, QQuery.QResultShape.SCALAR,
-                QQuery.QueryMode.VALUE, e.type, null, null, false), new GraphModel("cert-test"), CypherAst.Dialect.CYPHER_5);
+        return Realization.realize(ExpressionChecks.invariant(e, null, null), new GraphModel("cert-test"), CypherAst.Dialect.CYPHER_5);
     }
 }

@@ -24,27 +24,4 @@ public final class FrontendCompiler {
             return Result.failure(Stage.E_SM, "E_PARSE", e.getMessage());
         }
     }
-
-    /** Compile an independent value expression, optionally bound to a context object. */
-    public static Result<OmgAs.ExpressionInOcl> compileValueQuery(
-            ValueQueryRequest request, SchemaModel sm) {
-        try {
-            return new OmgFrontend(sm).elaborateValueExpression(request.expression(),
-                    request.contextClassKey(), request.contextVariableName()).bind(expression -> {
-                        if (request.expectedResultType() != null
-                                && !request.expectedResultType().equals(
-                                        expression.bodyExpression.type)) {
-                            return Result.failure(Stage.E_SM, "E_VALUE_RESULT_TYPE",
-                                    "value query declares result type "
-                                            + request.expectedResultType()
-                                            + " but the expression has type "
-                                            + expression.bodyExpression.type);
-                        }
-                        return Result.success(expression);
-                    });
-        } catch (RuntimeException e) {
-            return Result.failure(Stage.E_SM, "E_PARSE", e.getMessage());
-        }
-    }
-
 }

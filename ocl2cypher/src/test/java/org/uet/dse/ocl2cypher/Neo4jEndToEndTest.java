@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.cypher.Serializer;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -69,12 +71,7 @@ class Neo4jEndToEndTest {
         var r = Realization.realize(q.value(), g.value().graph(), CypherAst.Dialect.CYPHER_5);
         assertTrue(r.isSuccess(), () -> "realize: " + r.diagnostics());
         // Repo convention: NEO4J_URI / NEO4J_USER / NEO4J_PASSWORD / NEO4J_DB.
-        return new ExecutionRequest(r.value(), g.value().graph(),
-                requiredEnv("NEO4J_URI"),
-                requiredEnv("NEO4J_DB"),
-                requiredEnv("NEO4J_USER"),
-                requiredEnv("NEO4J_PASSWORD"),
-                Map.of());
+        return new ExecutionRequest(Serializer.serialize(r.value()), g.value().graph(), requiredEnv("NEO4J_URI"), requiredEnv("NEO4J_DB"), requiredEnv("NEO4J_USER"), requiredEnv("NEO4J_PASSWORD"), Map.of());
     }
 
     private List<String> executeIntegration(ExecutionRequest req) {

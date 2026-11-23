@@ -53,19 +53,8 @@ final class NavigationRealization {
                 new ReturnClause(false, List.of(new ProjectionItem(
                         new PropertyAccess(new VariableExpr(t), "use_id"), null)))),
                 true);
-        CypherExpr xs = new CollectSubquery(sub);
-        return owner.bindOnce("navigationMatches", xs, matches -> {
-        CypherExpr sizeIsOne = new BinaryExpr(BinaryOp.EQUAL,
-                new FunctionCall("size", false, List.of(matches)),
-                new IntegerLiteral(java.math.BigInteger.ONE));
-        CypherExpr target = CypherArtifacts.taggedScalar(nav.type,
-                new FunctionCall("head", false, List.of(matches)));
-        return new CaseExpr(List.of(
-                new WhenThen(or(isBottom(sourceValue), qualifierBottom(qualifierValues)),
-                        CypherArtifacts.bottomLiteral(nav.type)),
-                new WhenThen(sizeIsOne, target)),
-                CypherArtifacts.bottomLiteral(nav.type));
-        });
+        return singleTarget("navigationMatches", sub, nav.type,
+                or(isBottom(sourceValue), qualifierBottom(qualifierValues)));
         }));
     }
 
@@ -77,60 +66,36 @@ final class NavigationRealization {
                 bindQualifiersOnce(nav.qualifiers, ctx, qualifierValues -> {
         String participant = owner.fresh("participant");
         String occurrence = owner.fresh("associationClass");
-        Pattern pattern = new Pattern(List.of(new PathPattern(
-                List.of(new NodePattern(participant, List.of("Object"),
-                                owner.withModel(new PropertyMapEntry("use_id", payload(source)))),
-                        new NodePattern(occurrence, List.of("AssociationClassObject"),
-                                owner.modelProperty())),
-                List.of(new RelPattern(owner.fresh("participantRel"),
-                        nav.reverse
-                                ? GraphModel.ASSOCIATION_CLASS_TARGET_PARTICIPANT
-                                : GraphModel.ASSOCIATION_CLASS_SOURCE_PARTICIPANT,
-                        RelDirection.INCOMING,
-                        associationClassProperties(roleParam, nav.associationKey,
-                                nav.reverse, qualifierValues))))));
+        Pattern pattern = associationClassObjectPath(participant, occurrence, source,
+                roleParam, nav.associationKey, nav.reverse, qualifierValues);
         CypherQuery sub = new CypherQuery(List.of(
                 new MatchClause(pattern, null),
                 new ReturnClause(false, List.of(new ProjectionItem(
                         new PropertyAccess(new VariableExpr(occurrence), "use_id"), null)))),
                 true);
-        CypherExpr matches = new CollectSubquery(sub);
-        return owner.bindOnce("associationMatches", matches, matchValues -> {
-            CypherExpr exactlyOne = new BinaryExpr(BinaryOp.EQUAL,
-                    new FunctionCall("size", false, List.of(matchValues)),
-                    new IntegerLiteral(java.math.BigInteger.ONE));
-            CypherExpr target = CypherArtifacts.taggedScalar(nav.type,
-                    new FunctionCall("head", false, List.of(matchValues)));
-            return new CaseExpr(List.of(
-                    new WhenThen(or(isBottom(source),
-                            qualifierBottom(qualifierValues)),
-                            CypherArtifacts.bottomLiteral(nav.type)),
-                    new WhenThen(exactlyOne, target)),
-                    CypherArtifacts.bottomLiteral(nav.type));
-        });
+        return singleTarget("associationMatches", sub, nav.type,
+                or(isBottom(source), qualifierBottom(qualifierValues)));
         }));
     }
 
-    List<PropertyMapEntry> associationClassProperties(String roleParam,
-                                                               String associationKey,
-                                                               boolean receiverIsTarget,
-                                                               List<CypherExpr> qualifiers) {
-        List<PropertyMapEntry> properties = new ArrayList<>();
-        properties.add(new PropertyMapEntry(
-                Uml2GraphEncodingContract.Property.ASSOCIATION_KEY,
-                new StringLiteral(associationKey)));
-        properties.add(new PropertyMapEntry("modelKey",
-                owner.modelKeyExpr()));
-        properties.add(new PropertyMapEntry(receiverIsTarget
-                        ? Uml2GraphEncodingContract.Property.TARGET_ROLE
-                        : Uml2GraphEncodingContract.Property.SOURCE_ROLE,
-                new ParameterExpr(roleParam)));
-        for (int i = 0; i < qualifiers.size(); i++) {
-            CypherExpr qualifier = qualifiers.get(i);
-            properties.add(new PropertyMapEntry(qualifierPrefix(receiverIsTarget) + i,
-                    new FunctionCall("toString", false, List.of(payload(qualifier)))));
-        }
-        return properties;
+    Pattern associationClassObjectPath(String participant, String occurrence,
+                                      CypherExpr source, String roleParam,
+                                      String associationKey, boolean receiverIsTarget,
+                                      List<CypherExpr> qualifiers) {
+        return new Pattern(List.of(new PathPattern(
+                List.of(new NodePattern(participant, List.of("Object"),
+                                owner.withModel(new PropertyMapEntry("use_id", payload(source)))),
+                        new NodePattern(occurrence, List.of("AssociationClassObject"),
+                                owner.modelProperty())),
+                List.of(new RelPattern(owner.fresh("participantRel"),
+                        receiverIsTarget
+                                ? GraphModel.ASSOCIATION_CLASS_TARGET_PARTICIPANT
+                                : GraphModel.ASSOCIATION_CLASS_SOURCE_PARTICIPANT,
+                        RelDirection.INCOMING,
+                        linkProperties(associationKey, receiverIsTarget
+                                        ? Uml2GraphEncodingContract.Property.TARGET_ROLE
+                                        : Uml2GraphEncodingContract.Property.SOURCE_ROLE,
+                                roleParam, receiverIsTarget, qualifiers))))));
     }
 
     private CypherExpr realizeParticipantThroughAssociationClassOne(
@@ -149,20 +114,24 @@ final class NavigationRealization {
                 new MatchClause(pattern, null),
                 new ReturnClause(false, List.of(new ProjectionItem(
                         new PropertyAccess(new VariableExpr(target), "use_id"), null)))), true);
-        CypherExpr matches = new CollectSubquery(sub);
-        return owner.bindOnce("associationMatches", matches, matchValues -> {
-            CypherExpr exactlyOne = new BinaryExpr(BinaryOp.EQUAL,
-                    new FunctionCall("size", false, List.of(matchValues)),
-                    new IntegerLiteral(java.math.BigInteger.ONE));
-            return new CaseExpr(List.of(
-                    new WhenThen(or(isBottom(sourceValue),
-                            qualifierBottom(qualifierValues)),
-                            CypherArtifacts.bottomLiteral(nav.type)),
-                    new WhenThen(exactlyOne, CypherArtifacts.taggedScalar(nav.type,
-                            new FunctionCall("head", false, List.of(matchValues))))),
-                    CypherArtifacts.bottomLiteral(nav.type));
-        });
+        return singleTarget("associationMatches", sub, nav.type,
+                or(isBottom(sourceValue), qualifierBottom(qualifierValues)));
         }));
+    }
+
+    private CypherExpr singleTarget(String aliasBase, CypherQuery query,
+                                    OclType type, CypherExpr sourceBottom) {
+        return owner.bindOnce(aliasBase, new CollectSubquery(query), matches -> {
+            CypherExpr exactlyOne = new BinaryExpr(BinaryOp.EQUAL,
+                    new FunctionCall("size", false, List.of(matches)),
+                    new IntegerLiteral(java.math.BigInteger.ONE));
+            CypherExpr target = CypherArtifacts.taggedScalar(type,
+                    new FunctionCall("head", false, List.of(matches)));
+            return new CaseExpr(List.of(
+                    new WhenThen(sourceBottom, CypherArtifacts.bottomLiteral(type)),
+                    new WhenThen(exactlyOne, target)),
+                    CypherArtifacts.bottomLiteral(type));
+        });
     }
 
     Pattern associationClassParticipantPath(String source, String occurrence,
@@ -176,9 +145,9 @@ final class NavigationRealization {
         String targetType = reverse
                 ? GraphModel.ASSOCIATION_CLASS_SOURCE_PARTICIPANT
                 : GraphModel.ASSOCIATION_CLASS_TARGET_PARTICIPANT;
-        List<PropertyMapEntry> sourceProperties = associationClassEdgeProperties(
+        List<PropertyMapEntry> sourceProperties = linkProperties(
                 associationKey, null, null, reverse, qualifiers);
-        List<PropertyMapEntry> targetProperties = associationClassEdgeProperties(
+        List<PropertyMapEntry> targetProperties = linkProperties(
                 associationKey, reverse
                         ? Uml2GraphEncodingContract.Property.SOURCE_ROLE
                         : Uml2GraphEncodingContract.Property.TARGET_ROLE,
@@ -196,7 +165,7 @@ final class NavigationRealization {
                                 RelDirection.OUTGOING, targetProperties)))));
     }
 
-    private List<PropertyMapEntry> associationClassEdgeProperties(
+    private List<PropertyMapEntry> linkProperties(
             String associationKey, String roleProperty, String roleParam,
             boolean reverse, List<CypherExpr> qualifiers) {
         List<PropertyMapEntry> properties = new ArrayList<>();
@@ -219,20 +188,10 @@ final class NavigationRealization {
                                                          String associationKey,
                                                          boolean reverse,
                                                          List<CypherExpr> qualifiers) {
-        List<PropertyMapEntry> props = new ArrayList<>();
-        props.add(new PropertyMapEntry(Uml2GraphEncodingContract.Property.ASSOCIATION_KEY,
-                new StringLiteral(associationKey)));
-        props.add(new PropertyMapEntry("modelKey", owner.modelKeyExpr()));
-        props.add(new PropertyMapEntry(reverse
+        return linkProperties(associationKey, reverse
                         ? Uml2GraphEncodingContract.Property.SOURCE_ROLE
                         : Uml2GraphEncodingContract.Property.TARGET_ROLE,
-                new ParameterExpr(roleParam)));
-        for (int i = 0; i < qualifiers.size(); i++) {
-            CypherExpr q = qualifiers.get(i);
-            props.add(new PropertyMapEntry(qualifierPrefix(reverse) + i,
-                    new FunctionCall("toString", false, List.of(payload(q)))));
-        }
-        return props;
+                roleParam, reverse, qualifiers);
     }
 
     private static String qualifierPrefix(boolean reverse) {
@@ -306,23 +265,8 @@ final class NavigationRealization {
         String ckParam = owner.fresh("__oclTestClass");
         owner.addParam(ckParam, "Physical:ClassKey", QueryParameter.Origin.GENERATED, tt.targetClassKey);
         return owner.bindOnce("typeTestSource", src, source -> {
-        String o = owner.fresh("o");
-        String c = owner.fresh("c");
-        // exact: direct ObjectInstanceOf; conformance: chain via Extends* (variable length
-        // is outside the profile, so we express conformance as a bounded EXISTS over the
-        // schema closure the graph already materialized as direct Extends edges + self).
         boolean exact = tt.testKind == org.uet.dse.ocl2cypher.core.CoreExpr.TypeTestKind.EXACT_TYPE;
-        Pattern typing = new Pattern(List.of(new PathPattern(
-                 List.of(new NodePattern(o, List.of("Object"),
-                                owner.withModel(new PropertyMapEntry("use_id", payload(source)))),
-                        new NodePattern(c, List.of("UmlClass"),
-                                List.of(new PropertyMapEntry("modelKey", owner.modelKeyExpr()),
-                                        new PropertyMapEntry("classKey",
-                                        new ParameterExpr(ckParam))))),
-                List.of(new RelPattern(null, GraphModel.OBJECT_INSTANCE_OF,
-                        RelDirection.OUTGOING, List.of())))));
-        // matchesExact = EXISTS { direct typing to that class }
-        CypherExpr matches = existsMatch(typing, o);
+        CypherExpr matches = directTypeExists(source, ckParam);
         // conformance: also accept a strict superclass reached by Extends+;
         // direct self-conformance is already covered by the first EXISTS.
         // Variable-length is only permitted here because the schema Extends graph is finite and
@@ -362,7 +306,7 @@ final class NavigationRealization {
         String o = owner.fresh("o");
         String d = owner.fresh("d");
         String sup = owner.fresh("sup");
-        // (o)-[:ObjectInstanceOf]->(d)-[:Extends+]->(sup {classKey:$target})
+        // (o)-[:InstanceOf]->(d)-[:Extends+]->(sup {classKey:$target})
         Pattern p = new Pattern(List.of(new PathPattern(
                 List.of(new NodePattern(o, List.of("Object"),
                                 owner.withModel(new PropertyMapEntry("use_id", payload(src)))),
@@ -371,7 +315,7 @@ final class NavigationRealization {
                                 List.of(new PropertyMapEntry("modelKey", owner.modelKeyExpr()),
                                         new PropertyMapEntry("classKey",
                                         new ParameterExpr(ckParam))))),
-                List.of(new RelPattern(null, GraphModel.OBJECT_INSTANCE_OF,
+                List.of(new RelPattern(null, GraphModel.INSTANCE_OF,
                                 RelDirection.OUTGOING, List.of()),
                         new RelPattern(null, GraphModel.EXTENDS,
                                 RelDirection.OUTGOING, List.of(), 1,
@@ -390,7 +334,7 @@ final class NavigationRealization {
                                                 owner.modelKeyExpr()),
                                         new PropertyMapEntry("classKey",
                                                 new ParameterExpr(ckParam))))),
-                List.of(new RelPattern(null, GraphModel.OBJECT_INSTANCE_OF,
+                List.of(new RelPattern(null, GraphModel.INSTANCE_OF,
                         RelDirection.OUTGOING, List.of())))));
         return existsMatch(p, o);
     }
@@ -428,9 +372,6 @@ final class NavigationRealization {
     }
 
     CypherExpr realizeAttribute(QNode.QExpr.ReadAttribute ar, Ctx ctx) {
-        if (ar.type.equals(OclType.INTEGER)) {
-            owner.requireStoredIntegerInt64(ar);
-        }
         CypherExpr src = owner.realizeExpr(ar.source, ctx);
         Optional<String> boundSourceAlias = ctx.nodeAlias(ar.source);
         String akParam = owner.fresh("__oclAttr");

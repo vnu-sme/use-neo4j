@@ -155,7 +155,7 @@ public final class SchemaModel {
 
     /** Attributes declared directly on {@code ownerClassKey} (no inherited lookup). */
     public List<UmlAttribute> ownAttributes(String ownerClassKey) {
-        return List.copyOf(attributesByOwner.getOrDefault(ownerClassKey, List.of()));
+        return attributesByOwner.getOrDefault(ownerClassKey, List.of());
     }
 
     /**

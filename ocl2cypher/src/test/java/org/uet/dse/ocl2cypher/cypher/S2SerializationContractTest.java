@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import org.uet.dse.ocl2cypher.cypher.Serializer;
+
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -11,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class S2SerializationContractTest {
 
     @Test
-    void preservesDialectParametersAndResultContractModuloCanonicalOrdering() {
+    void preservesDialectCanonicalParametersAndResultContract() {
         QueryParameter generated = new QueryParameter("__oclGenerated", "Physical:String",
                 QueryParameter.Origin.GENERATED, "canonical-secret");
         QueryParameter caller = new QueryParameter("zPublic", "String",
@@ -25,8 +27,8 @@ class S2SerializationContractTest {
         assertEquals(Dialect.CYPHER_5, serialized.dialect());
         assertSame(contract, serialized.contract(),
                 "S must carry the exact immutable decoder contract object");
-        assertEquals(List.of(generated, caller), serialized.parameters(),
-                "metadata order is the sole canonicalization performed by S");
+        assertEquals(List.of(generated, caller), artifact.parameters());
+        assertEquals(artifact.parameters(), serialized.parameters());
         assertEquals(artifact.parameters().stream().filter(p ->
                         p.origin() == QueryParameter.Origin.PUBLIC).toList(),
                 serialized.parameters().stream().filter(p ->
@@ -59,7 +61,7 @@ class S2SerializationContractTest {
     }
 
     @Test
-    void snapshotsMetadataAndRejectsContradictoryOriginBeforeSerialization() {
+    void snapshotsMetadataAndPostcheckRejectsContradictoryOrigin() {
         List<QueryParameter> mutable = new ArrayList<>();
         mutable.add(new QueryParameter("zPublic", "String",
                 QueryParameter.Origin.PUBLIC, null));
@@ -74,7 +76,7 @@ class S2SerializationContractTest {
         GeneratedArtifact malformed = artifact(new ResultContract(ResultShape.SCALAR,
                 "result", "String", false, null), List.of(invalid));
         assertThrows(IllegalArgumentException.class,
-                () -> Serializer.serialize(malformed));
+                () -> CypherAstWellFormednessValidator.validate(malformed));
     }
 
     private static GeneratedArtifact artifact(ResultContract contract,

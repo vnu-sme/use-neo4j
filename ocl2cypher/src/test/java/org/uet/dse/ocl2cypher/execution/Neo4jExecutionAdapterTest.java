@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
+import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.graph.GraphKey;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
 import org.uet.dse.ocl2cypher.runtime.OclType;
@@ -14,6 +15,83 @@ import org.uet.dse.ocl2cypher.runtime.OclValue;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Neo4jExecutionAdapterTest {
+
+    @Test
+    void rejectsValueResultsBeforeCallingNeo4j() {
+        var ids = artifact();
+        var value = new CypherAst.GeneratedArtifact(ids.dialect(), ids.query(),
+                new CypherAst.ResultContract(CypherAst.ResultShape.SCALAR,
+                        "result", "String", false, null), ids.parameters());
+        var session = stub(org.neo4j.driver.Session.class, (name, args) -> {
+            fail("unsupported results must be rejected before a database call");
+            return null;
+        });
+        var result = Neo4jExecutionAdapter.execute(session, Serializer.serialize(value), Map.of(), null);
+        assertTrue(result.isFailure());
+        assertEquals("UNSUPPORTED_RESULT_SHAPE", result.primaryDiagnostic().code());
+
+
+    }
+
+    @Test
+    void executesTheSuppliedSerializationWithoutRenderingTheAstAgain() {
+        var artifact = artifact();
+        var original = Serializer.serialize(artifact);
+        var cached = new Serializer.Serialized(original.dialect(),
+                original.cypherText().replace("AS `result`", "AS `cachedId`")
+                        + "// cached serialization\n", original.parameters(),
+                new CypherAst.ResultContract(CypherAst.ResultShape.IDS,
+                        "cachedId", "StableObjectId", true, null));
+        var sentText = new java.util.concurrent.atomic.AtomicReference<String>();
+        var sentParameters = new java.util.concurrent.atomic.AtomicReference<Map<String, Object>>();
+        var record = stub(org.neo4j.driver.Record.class, (name, args) -> {
+            assertEquals("cachedId", args[0]);
+            return org.neo4j.driver.Values.value("p1");
+        });
+        var rows = stub(org.neo4j.driver.Result.class, (name, args) -> List.of(record));
+        var transaction = stub(org.neo4j.driver.TransactionContext.class, (name, args) -> {
+            sentText.set((String) args[0]);
+            @SuppressWarnings("unchecked")
+            var parameters = (Map<String, Object>) args[1];
+            sentParameters.set(parameters);
+            return rows;
+        });
+        var session = stub(org.neo4j.driver.Session.class, (name, args) ->
+                ((org.neo4j.driver.TransactionCallback<?>) args[0]).execute(transaction));
+
+        var result = Neo4jExecutionAdapter.execute(session, cached,
+                Map.of("__oclContextId", "p1"), null);
+
+        assertTrue(result.isSuccess(), () -> result.diagnostics().toString());
+        assertEquals(cached.cypherText(), sentText.get());
+        assertEquals(Map.of("__oclClass", "Person", "__oclContextId", "p1"),
+                sentParameters.get());
+        assertEquals(List.of("p1"), result.value().violationIds());
+    }
+
+    @Test
+    void previousEncodingCannotBeUsedToExecuteANewQuery() {
+        var record = stub(org.neo4j.driver.Record.class, (name, args) ->
+                org.neo4j.driver.Values.value(0L));
+        var rows = stub(org.neo4j.driver.Result.class, (name, args) -> record);
+        var transaction = stub(org.neo4j.driver.TransactionContext.class, (name, args) -> {
+            assertTrue(((String) args[0]).contains("encodingVersion:$encodingVersion"));
+            assertEquals("7.5", ((Map<?, ?>) args[1]).get("encodingVersion"));
+            return rows; // Database contains only the previous encoding, so no root matches.
+        });
+        var session = stub(org.neo4j.driver.Session.class, (name, args) ->
+                ((org.neo4j.driver.TransactionCallback<?>) args[0]).execute(transaction));
+        var result = Neo4jExecutionAdapter.execute(session, Serializer.serialize(artifact()),
+                Map.of(), new GraphModel("previous-encoding"));
+        assertTrue(result.isFailure());
+        assertTrue(result.primaryDiagnostic().message().contains("GRAPH_ENCODING_MISMATCH"));
+    }
+
+    private static <T> T stub(Class<T> type,
+            java.util.function.BiFunction<String, Object[], Object> calls) {
+        return type.cast(java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(),
+                new Class<?>[]{type}, (proxy, method, args) -> calls.apply(method.getName(), args)));
+    }
 
     @Test
     void recommendedIndexesCoverEveryGeneratedModelScopedLookupKey() {
@@ -124,18 +202,17 @@ class Neo4jExecutionAdapterTest {
                         "bolt://localhost:7687", null, "neo4j", "password")
                         .database());
         assertEquals(Neo4jExecutionAdapter.DEFAULT_DATABASE,
-                Neo4jExecutionAdapter.ExecutionRequest.of(artifact(),
-                        new GraphModel("model")).database());
+                Neo4jExecutionAdapter.ExecutionRequest.of(Serializer.serialize(artifact()), new GraphModel("model")).database());
     }
 
     private static CypherAst.GeneratedArtifact artifact() {
         CypherAst.CypherQuery query = new CypherAst.CypherQuery(List.of(
-                new CypherAst.ReturnClause(false, List.of(
+                new CypherAst.ReturnClause(true, List.of(
                         new CypherAst.ProjectionItem(
-                                new CypherAst.IntegerLiteral(BigInteger.ONE), "result")))), true);
+                                new CypherAst.StringLiteral("p1"), "result")))), true);
         return new CypherAst.GeneratedArtifact(CypherAst.Dialect.CYPHER_5, query,
-                new CypherAst.ResultContract(CypherAst.ResultShape.SCALAR,
-                        "result", "Integer", false, null),
+                new CypherAst.ResultContract(CypherAst.ResultShape.IDS,
+                        "result", "StableObjectId", true, null),
                 List.of(
                         new CypherAst.QueryParameter("__oclClass", "Physical:ClassKey",
                                 CypherAst.QueryParameter.Origin.GENERATED, "Person"),
@@ -146,29 +223,26 @@ class Neo4jExecutionAdapterTest {
 
     @Test
     void generatedAndPublicParameterDomainsAreDisjoint() {
-        Map<String, Object> params = Neo4jValueCodec.buildParamMap(artifact(),
-                Map.of("__oclContextId", "p1"));
+        Map<String, Object> params = Neo4jValueCodec.buildParamMap(Serializer.serialize(artifact()), Map.of("__oclContextId", "p1"));
         assertEquals("Person", params.get("__oclClass"));
         assertEquals("p1", params.get("__oclContextId"));
 
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.buildParamMap(artifact(), Map.of(
+                () -> Neo4jValueCodec.buildParamMap(Serializer.serialize(artifact()), Map.of(
                         "__oclContextId", "p1", "__oclClass", "AttackerClass")));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.buildParamMap(artifact(), Map.of()));
+                () -> Neo4jValueCodec.buildParamMap(Serializer.serialize(artifact()), Map.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.buildParamMap(artifact(),
-                        Map.of("__oclContextId", 7)));
+                () -> Neo4jValueCodec.buildParamMap(Serializer.serialize(artifact()), Map.of("__oclContextId", 7)));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.buildParamMap(artifact(), Map.of(
+                () -> Neo4jValueCodec.buildParamMap(Serializer.serialize(artifact()), Map.of(
                         "__oclContextId", "p1", "unknown", "x")));
     }
 
     @Test
     void graphScopedExecutionEncodesPhysicalClassKeysButKeepsStableIdsLogical() {
         GraphModel graph = new GraphModel("model-a");
-        Map<String, Object> params = Neo4jExecutionAdapter.buildParamMap(
-                artifact(), Map.of("__oclContextId", "p1"), graph);
+        Map<String, Object> params = Neo4jExecutionAdapter.buildParamMap(Serializer.serialize(artifact()), Map.of("__oclContextId", "p1"), graph);
 
         assertEquals(GraphKey.clazz("model-a", "Person"), params.get("__oclClass"));
         assertEquals("p1", params.get("__oclContextId"));
@@ -190,13 +264,13 @@ class Neo4jExecutionAdapterTest {
                 "__oclItems", List.of(definedOne, definedOne));
         Map<String, Object> wholeSetBottom = taggedBottom("Set<Integer>");
 
-        OclValue empty = Neo4jValueCodec.decodeTagged(emptySet,
+        OclValue empty = TaggedCarrierDecoder.decodeTagged(emptySet,
                 OclType.set(OclType.INTEGER));
-        OclValue elementBottom = Neo4jValueCodec.decodeTagged(setWithBottom,
+        OclValue elementBottom = TaggedCarrierDecoder.decodeTagged(setWithBottom,
                 OclType.set(OclType.INTEGER));
-        OclValue wholeBottom = Neo4jValueCodec.decodeTagged(wholeSetBottom,
+        OclValue wholeBottom = TaggedCarrierDecoder.decodeTagged(wholeSetBottom,
                 OclType.set(OclType.INTEGER));
-        OclValue bag = Neo4jValueCodec.decodeTagged(bagWithDuplicates,
+        OclValue bag = TaggedCarrierDecoder.decodeTagged(bagWithDuplicates,
                 OclType.bag(OclType.INTEGER));
 
         assertEquals(0, ((OclValue.SetValue) empty).size());
@@ -208,7 +282,7 @@ class Neo4jExecutionAdapterTest {
 
     @Test
     void taggedDecoderAcceptsCanonicalClassTypeTag() {
-        OclValue decoded = Neo4jValueCodec.decodeTagged(Map.of(
+        OclValue decoded = TaggedCarrierDecoder.decodeTagged(Map.of(
                 "__oclBottom", false,
                 "__oclType", "Class:Person",
                 "__oclValue", "p1"), OclType.clazz("Person"));
@@ -227,10 +301,10 @@ class Neo4jExecutionAdapterTest {
                 "__oclItems", List.of(one, one));
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(duplicateSet,
+                () -> TaggedCarrierDecoder.decodeTagged(duplicateSet,
                         OclType.set(OclType.INTEGER)));
         assertTrue(error.getMessage().contains("duplicate"));
-        OclValue.BagValue bag = (OclValue.BagValue) Neo4jValueCodec.decodeTagged(
+        OclValue.BagValue bag = (OclValue.BagValue) TaggedCarrierDecoder.decodeTagged(
                 duplicateBag, OclType.bag(OclType.INTEGER));
         assertEquals(2, bag.size());
     }
@@ -238,14 +312,14 @@ class Neo4jExecutionAdapterTest {
     @Test
     void taggedDecoderRejectsMissingOrInconsistentTags() {
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclType", "Integer", "__oclValue", 1L), OclType.INTEGER));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "String", "__oclValue", 1L),
                         OclType.INTEGER));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclKind", "BAG", "__oclType", "Integer",
                         "__oclItems", List.of()), OclType.set(OclType.INTEGER)));
     }
@@ -253,27 +327,27 @@ class Neo4jExecutionAdapterTest {
     @Test
     void taggedDecoderRejectsNonIntegralIntegerPayload() {
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "Integer", "__oclValue", 1.5d),
                         OclType.INTEGER));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "Integer", "__oclValue", 1.5f),
                         OclType.INTEGER));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "Integer",
                         "__oclValue", new java.math.BigDecimal("1.5")), OclType.INTEGER));
     }
 
     @Test
     void taggedDecoderAcceptsIntegralIntegerPayloads() {
-        OclValue fromLong = Neo4jValueCodec.decodeTagged(Map.of(
+        OclValue fromLong = TaggedCarrierDecoder.decodeTagged(Map.of(
                 "__oclBottom", false, "__oclType", "Integer", "__oclValue", 42L),
                 OclType.INTEGER);
         assertEquals(new OclValue.IntegerValue(java.math.BigInteger.valueOf(42)), fromLong);
 
-        OclValue fromBig = Neo4jValueCodec.decodeTagged(Map.of(
+        OclValue fromBig = TaggedCarrierDecoder.decodeTagged(Map.of(
                 "__oclBottom", false, "__oclType", "Integer",
                 "__oclValue", java.math.BigInteger.valueOf(Long.MAX_VALUE)),
                 OclType.INTEGER);
@@ -281,7 +355,7 @@ class Neo4jExecutionAdapterTest {
                 java.math.BigInteger.valueOf(Long.MAX_VALUE)), fromBig);
 
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "Integer",
                         "__oclValue", java.math.BigInteger.valueOf(Long.MAX_VALUE)
                                 .add(java.math.BigInteger.ONE)), OclType.INTEGER));
@@ -290,31 +364,31 @@ class Neo4jExecutionAdapterTest {
     @Test
     void taggedDecoderRejectsNonFiniteOrWrongRealPayload() {
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "Real", "__oclValue", Double.NaN),
                         OclType.REAL));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "Real", "__oclValue", Double.POSITIVE_INFINITY),
                         OclType.REAL));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "Real", "__oclValue", 1L),
                         OclType.REAL));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "Real", "__oclValue", 0.1d),
                         OclType.REAL));
     }
 
     @Test
     void taggedDecoderAcceptsExactlyRepresentableFiniteRealPayloads() {
-        OclValue fromDouble = Neo4jValueCodec.decodeTagged(Map.of(
+        OclValue fromDouble = TaggedCarrierDecoder.decodeTagged(Map.of(
                 "__oclBottom", false, "__oclType", "Real", "__oclValue", 0.5d),
                 OclType.REAL);
         assertEquals(new OclValue.RealValue(new java.math.BigDecimal("0.5")), fromDouble);
 
-        OclValue fromBigDecimal = Neo4jValueCodec.decodeTagged(Map.of(
+        OclValue fromBigDecimal = TaggedCarrierDecoder.decodeTagged(Map.of(
                 "__oclBottom", false, "__oclType", "Real",
                 "__oclValue", new java.math.BigDecimal("0.25")), OclType.REAL);
         assertEquals(new OclValue.RealValue(new java.math.BigDecimal("0.25")), fromBigDecimal);
@@ -324,25 +398,25 @@ class Neo4jExecutionAdapterTest {
     void taggedDecoderRejectsMalformedBottomShapes() {
         // scalar bottom with non-null payload
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", true, "__oclType", "Integer", "__oclValue", 1L),
                         OclType.INTEGER));
         // scalar bottom with collection fields
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", true, "__oclType", "Integer",
                         "__oclKind", "SET", "__oclItems", List.of()),
                         OclType.INTEGER));
         // collection bottom with non-empty items
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", true, "__oclKind", "SET", "__oclType", "Set<Integer>",
                         "__oclItems", List.of(Map.of(
                                 "__oclBottom", false, "__oclType", "Integer", "__oclValue", 1L))),
                         OclType.set(OclType.INTEGER)));
         // collection bottom with __oclValue
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", true, "__oclKind", "SET", "__oclType", "Set<Integer>",
                         "__oclItems", List.of(), "__oclValue", 1L),
                         OclType.set(OclType.INTEGER)));
@@ -351,7 +425,7 @@ class Neo4jExecutionAdapterTest {
     @Test
     void taggedDecoderRejectsScalarWithCollectionFields() {
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "Integer", "__oclValue", 1L,
                         "__oclKind", "SET", "__oclItems", List.of()),
                         OclType.INTEGER));
@@ -360,15 +434,15 @@ class Neo4jExecutionAdapterTest {
     @Test
     void taggedDecoderRejectsCoercedScalarPayloadsAndExtraFields() {
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "String", "__oclValue", 7L),
                         OclType.STRING));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "Class:Person", "__oclValue", 7L),
                         OclType.clazz("Person")));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.decodeTagged(Map.of(
+                () -> TaggedCarrierDecoder.decodeTagged(Map.of(
                         "__oclBottom", false, "__oclType", "Integer", "__oclValue", 1L,
                         "unexpected", true), OclType.INTEGER));
     }

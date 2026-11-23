@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.caseStudy;
 
+import org.uet.dse.ocl2cypher.cypher.Serializer;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -140,9 +142,7 @@ class CarRentalInvariantReplayTest {
             org.uet.dse.ocl2cypher.cypher.Neo4jCypherParserGate.assertParses(text);
             if (neo4j) {
                 assertTrue(graph.value().graph().modelKey().startsWith("ocl2cypher-e2e-carrental-"));
-                var request = new org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter.ExecutionRequest(
-                        r.value(), graph.value().graph(), requiredEnv("NEO4J_URI"), requiredEnv("NEO4J_DB"),
-                        requiredEnv("NEO4J_USER"), requiredEnv("NEO4J_PASSWORD"), Map.of());
+                var request = new org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter.ExecutionRequest(Serializer.serialize(r.value()), graph.value().graph(), requiredEnv("NEO4J_URI"), requiredEnv("NEO4J_DB"), requiredEnv("NEO4J_USER"), requiredEnv("NEO4J_PASSWORD"), Map.of());
                 System.out.println("CarRental E2E start: " + key);
                 var executed = shared.execute(request);
                 assertTrue(executed.isSuccess(), "Neo4j materialization/query/decode failed for " + key

@@ -403,8 +403,7 @@ final class ScalabilityExperimentIT {
     private static RawQueryResult executeRaw(Session session, FileCompilation compilation,
             GraphModel graph, int timeoutSeconds) {
         var serialized = compilation.serializedCypher();
-        Map<String, Object> parameters = Neo4jExecutionAdapter.buildParamMap(
-                compilation.cypherAst(), Map.of(), graph);
+        Map<String, Object> parameters = Neo4jExecutionAdapter.buildParamMap(compilation.serializedCypher(), Map.of(), graph);
         TransactionConfig timeout = TransactionConfig.builder()
                 .withTimeout(Duration.ofSeconds(timeoutSeconds)).build();
         RawResponse response = session.executeRead(transaction -> {
@@ -447,8 +446,7 @@ final class ScalabilityExperimentIT {
             var serialized = compiled.compilation().serializedCypher();
             String query = serialized.cypherText().replaceFirst(
                     "^CYPHER 5\\s+", "CYPHER 5\nPROFILE\n");
-            Map<String, Object> parameters = Neo4jExecutionAdapter.buildParamMap(
-                    compiled.compilation().cypherAst(), Map.of(), graph);
+            Map<String, Object> parameters = Neo4jExecutionAdapter.buildParamMap(compiled.compilation().serializedCypher(), Map.of(), graph);
             ProfiledPlan plan = session.executeRead(transaction -> transaction.run(
                     query, parameters).consume().profile(), timeout);
             appendProfile(lines, personCount, compiled.key(), 0, plan);

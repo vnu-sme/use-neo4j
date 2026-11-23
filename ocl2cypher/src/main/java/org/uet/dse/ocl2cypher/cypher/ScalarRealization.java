@@ -57,6 +57,11 @@ final class ScalarRealization {
 
     private CypherExpr numericDivision(QNode.QExpr.Binary b, CypherExpr l, CypherExpr r,
                                        Ctx ctx) {
+        boolean realDivision = b.operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.REAL_DIVIDE;
+        CypherExpr denominatorZero = new BinaryExpr(BinaryOp.EQUAL, payload(r),
+                realDivision ? new FloatLiteral(java.math.BigDecimal.ZERO)
+                        : new IntegerLiteral(java.math.BigInteger.ZERO));
+        CypherExpr invalid = or(or(isBottom(l), isBottom(r)), denominatorZero);
         if (b.operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.INTEGER_DIVIDE
                 || b.operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.INTEGER_MOD) {
             var certificate = numericCertificates.certify(b, ctx::integerCertificate).orElseThrow(
@@ -64,24 +69,23 @@ final class ScalarRealization {
             // Preserve the compact constant form for closed expressions.  A
             // snapshot-domain certificate also permits native dynamic div/mod.
             if (certificate.lower().equals(certificate.upper())) {
-                return new CaseExpr(List.of(new WhenThen(or(isBottom(l), isBottom(r)),
+                return new CaseExpr(List.of(new WhenThen(invalid,
                         CypherArtifacts.bottomLiteral(b.type))),
                         CypherArtifacts.taggedScalar(b.type,
                                 new IntegerLiteral(certificate.lower())));
             }
         }
-        CypherExpr denominatorZero = new BinaryExpr(BinaryOp.EQUAL, payload(r),
-                b.operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.REAL_DIVIDE
-                        ? new FloatLiteral(java.math.BigDecimal.ZERO)
-                        : new IntegerLiteral(java.math.BigInteger.ZERO));
-        CypherExpr invalid = new BinaryExpr(BinaryOp.OR,
-                new BinaryExpr(BinaryOp.OR, isBottom(l), isBottom(r)), denominatorZero);
         BinaryOp op = switch (b.operator) {
             case REAL_DIVIDE, INTEGER_DIVIDE -> BinaryOp.DIVIDE;
             case INTEGER_MOD -> BinaryOp.MODULO;
             default -> throw new IllegalStateException("not a division operator");
         };
-        CypherExpr quotient = new BinaryExpr(op, payload(l), payload(r));
+        // Keep the native operation safe even when the engine evaluates it
+        // before selecting the outer CASE branch that returns typed bottom.
+        CypherExpr divisor = new CaseExpr(List.of(new WhenThen(denominatorZero,
+                realDivision ? new FloatLiteral(java.math.BigDecimal.ONE)
+                        : new IntegerLiteral(java.math.BigInteger.ONE))), payload(r));
+        CypherExpr quotient = new BinaryExpr(op, payload(l), divisor);
         if (b.operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.INTEGER_DIVIDE) {
             quotient = new FunctionCall("toInteger", false, List.of(quotient));
         }
@@ -106,10 +110,7 @@ final class ScalarRealization {
     CypherExpr collectionCount(QNode.QExpr.Binary b, CypherExpr source,
                                        CypherExpr element) {
         CypherExpr items = new PropertyAccess(source, CypherArtifacts.OCL_ITEMS);
-        String x = owner.fresh("countItem");
-        CypherExpr keep = atomicTaggedEqual(new VariableExpr(x), element);
-        CypherExpr count = new FunctionCall("size", false,
-                List.of(new ListComprehension(x, items, keep, null)));
+        CypherExpr count = countAtomic(items, element);
         return new CaseExpr(List.of(new WhenThen(isBottom(source),
                         CypherArtifacts.bottomLiteral(b.type))),
                 CypherArtifacts.taggedScalar(b.type, count));
@@ -254,14 +255,8 @@ final class ScalarRealization {
         return switch (b.operator) {
             case BOOLEAN_AND -> {
                 // Kleene AND: false dominates, then true dominates, then bottom
-                CypherExpr lFalse = new BinaryExpr(BinaryOp.AND,
-                        new UnaryExpr(UnaryOp.NOT, isBottom(l)),
-                        new BinaryExpr(BinaryOp.EQUAL, payload(l),
-                                new BooleanLiteral(false)));
-                CypherExpr rFalse = new BinaryExpr(BinaryOp.AND,
-                        new UnaryExpr(UnaryOp.NOT, isBottom(r)),
-                        new BinaryExpr(BinaryOp.EQUAL, payload(r),
-                                new BooleanLiteral(false)));
+                CypherExpr lFalse = isDefinedBoolean(l, false);
+                CypherExpr rFalse = isDefinedBoolean(r, false);
                 CypherExpr anyFalse = new BinaryExpr(BinaryOp.OR, lFalse, rFalse);
                 CypherExpr anyB = new BinaryExpr(BinaryOp.OR, isBottom(l), isBottom(r));
                 yield new CaseExpr(List.of(
@@ -272,18 +267,12 @@ final class ScalarRealization {
                                 new BinaryExpr(BinaryOp.AND, payload(l), payload(r))));
             }
             case BOOLEAN_OR -> {
-                CypherExpr lTrue = new BinaryExpr(BinaryOp.AND,
-                        new UnaryExpr(UnaryOp.NOT, isBottom(l)),
-                        new BinaryExpr(BinaryOp.EQUAL, payload(l), new BooleanLiteral(true)));
-                CypherExpr rTrue = new BinaryExpr(BinaryOp.AND,
-                        new UnaryExpr(UnaryOp.NOT, isBottom(r)),
-                        new BinaryExpr(BinaryOp.EQUAL, payload(r), new BooleanLiteral(true)));
+                CypherExpr lTrue = isDefinedBoolean(l, true);
+                CypherExpr rTrue = isDefinedBoolean(r, true);
                 CypherExpr anyTrue = new BinaryExpr(BinaryOp.OR, lTrue, rTrue);
-                CypherExpr bothB = new BinaryExpr(BinaryOp.AND, isBottom(l), isBottom(r));
                 yield new CaseExpr(List.of(
                         new WhenThen(anyTrue, CypherArtifacts.taggedScalar(OclType.BOOLEAN,
                                 new BooleanLiteral(true))),
-                        new WhenThen(bothB, CypherArtifacts.bottomLiteral(OclType.BOOLEAN)),
                         new WhenThen(new BinaryExpr(BinaryOp.OR, isBottom(l), isBottom(r)),
                                 CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
                         CypherArtifacts.taggedScalar(OclType.BOOLEAN,
@@ -298,42 +287,15 @@ final class ScalarRealization {
                         CypherArtifacts.taggedScalar(OclType.BOOLEAN, pxor));
             }
             case BOOLEAN_IMPLIES -> {
-                // implies = not l or r (Kleene)
-                CypherExpr lb = isBottom(l);
-                CypherExpr rb = isBottom(r);
-                CypherExpr lTrue = new BinaryExpr(BinaryOp.AND,
-                        new UnaryExpr(UnaryOp.NOT, isBottom(l)),
-                        new BinaryExpr(BinaryOp.EQUAL, payload(l), new BooleanLiteral(true)));
-                CypherExpr rFalse = new BinaryExpr(BinaryOp.AND,
-                        new UnaryExpr(UnaryOp.NOT, isBottom(r)),
-                        new BinaryExpr(BinaryOp.EQUAL, payload(r), new BooleanLiteral(false)));
-                CypherExpr lFalse = new BinaryExpr(BinaryOp.AND,
-                        new UnaryExpr(UnaryOp.NOT, lb),
-                        new BinaryExpr(BinaryOp.EQUAL, payload(l), new BooleanLiteral(false)));
-                CypherExpr lBottomRTrue = new BinaryExpr(BinaryOp.AND, lb,
-                        new BinaryExpr(BinaryOp.AND, new UnaryExpr(UnaryOp.NOT, rb),
-                                new BinaryExpr(BinaryOp.EQUAL, payload(r), new BooleanLiteral(true))));
-                CypherExpr lBottomRFalse = new BinaryExpr(BinaryOp.AND, lb, rFalse);
-                CypherExpr rTrue = new BinaryExpr(BinaryOp.AND,
-                        new UnaryExpr(UnaryOp.NOT, rb),
-                        new BinaryExpr(BinaryOp.EQUAL, payload(r), new BooleanLiteral(true)));
+                CypherExpr decisive = or(isDefinedBoolean(l, false), isDefinedBoolean(r, true));
+                CypherExpr value = new BinaryExpr(BinaryOp.OR,
+                        new UnaryExpr(UnaryOp.NOT, payload(l)), payload(r));
                 yield new CaseExpr(List.of(
-                        // false implies anything = true; true implies true = true — fall through
-                        new WhenThen(lFalse,
-                                CypherArtifacts.taggedScalar(OclType.BOOLEAN, new BooleanLiteral(true))),
-                        new WhenThen(lBottomRTrue,
-                                CypherArtifacts.taggedScalar(OclType.BOOLEAN, new BooleanLiteral(true))),
-                        new WhenThen(lBottomRFalse,
-                                CypherArtifacts.bottomLiteral(OclType.BOOLEAN)),
-                        new WhenThen(lTrue,
-                                new CaseExpr(List.of(
-                                        new WhenThen(rFalse,
-                                                CypherArtifacts.taggedScalar(OclType.BOOLEAN, new BooleanLiteral(false))),
-                                        new WhenThen(rTrue,
-                                                CypherArtifacts.taggedScalar(OclType.BOOLEAN, new BooleanLiteral(true)))),
-                                        CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                        new WhenThen(rb, CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                        CypherArtifacts.taggedScalar(OclType.BOOLEAN, new BooleanLiteral(true)));
+                        new WhenThen(decisive, CypherArtifacts.taggedScalar(OclType.BOOLEAN,
+                                new BooleanLiteral(true))),
+                        new WhenThen(or(isBottom(l), isBottom(r)),
+                                CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
+                        CypherArtifacts.taggedScalar(OclType.BOOLEAN, value));
             }
             default -> throw new RealizeError("R_UNCOVERED_CONSTRUCTOR",
                     "Boolean3 connective " + b.operator + " is future work");
@@ -428,7 +390,7 @@ final class ScalarRealization {
     }
 
     CypherExpr decodeScalar(OclType t, CypherExpr stored) {
-        // Codec ocl-integer-decimal-v1 stores BigInteger.toString() as decimal text.
+        // Codec ocl-integer-decimal stores BigInteger.toString() as decimal text.
         // The attribute-specific certificate checks all concrete payloads before
         // Cypher toInteger() is allowed to parse them into signed INT64.
         if (t.equals(OclType.INTEGER)) {

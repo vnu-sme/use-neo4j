@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -121,10 +123,7 @@ class RealizationSingleEvaluationTest {
 
     private static CypherAst.GeneratedArtifact valueArtifact(QNode.QExpr expression,
                                                               GraphModel graph) {
-        QQuery.QResultShape shape = expression.type.isCollection()
-                ? QQuery.QResultShape.SET : QQuery.QResultShape.SCALAR;
-        QQuery query = new QQuery(expression, null, shape, QQuery.QueryMode.VALUE,
-                expression.type, null, null, false);
+        QQuery query = ExpressionChecks.invariant(expression, null, null);
         var result = Realization.realize(query, graph, CypherAst.Dialect.CYPHER_5);
         assertTrue(result.isSuccess(), () -> result.diagnostics().toString());
         return result.value();
@@ -132,8 +131,7 @@ class RealizationSingleEvaluationTest {
 
     private static CypherAst.GeneratedArtifact planArtifact(QNode.QPlan plan,
                                                              GraphModel graph) {
-        QQuery query = new QQuery(null, plan, QQuery.QResultShape.SET,
-                QQuery.QueryMode.VALUE, plan.type, null, null, false);
+        QQuery query = ExpressionChecks.invariant(new QNode.QExpr.Materialize(plan.span, plan), null, null);
         var result = Realization.realize(query, graph, CypherAst.Dialect.CYPHER_5);
         assertTrue(result.isSuccess(), () -> result.diagnostics().toString());
         return result.value();

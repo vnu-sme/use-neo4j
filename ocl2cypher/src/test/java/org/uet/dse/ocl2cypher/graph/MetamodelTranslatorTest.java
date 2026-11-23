@@ -54,7 +54,7 @@ class MetamodelTranslatorTest {
         assertEquals("UML_CLASS", catalogue.clazz("Person")
                 .declarationNode().observationRole());
         assertEquals(List.of("Person::age"), catalogue.attributes().keySet().stream().toList());
-        assertEquals("ocl-integer-decimal-v1",
+        assertEquals("ocl-integer-decimal",
                 catalogue.attribute("Person::age").valueProperty().codecId());
         var association = catalogue.association("Employment");
         assertEquals("Employment::employees", association.forward().semanticSourceKey());
@@ -107,9 +107,9 @@ class MetamodelTranslatorTest {
         assertEquals(MetamodelMapping.canonical()
                         .node(MetamodelMapping.NodeKind.OBJECT).observationRole(),
                 graph.node(GraphKey.object("catalogue", "p")).observationRole());
-        assertEquals(GraphModel.OBJECT_INSTANCE_OF,
+        assertEquals(GraphModel.INSTANCE_OF,
                 graph.outgoing(GraphKey.object("catalogue", "p"),
-                        GraphModel.OBJECT_INSTANCE_OF).get(0).physicalType());
+                        GraphModel.INSTANCE_OF).get(0).physicalType());
         assertTrue(graph.node(GraphKey.object("catalogue", "p")).labels()
                 .containsAll(List.of("Object", "Person")));
         GraphModel.Relationship declaration = graph.relationships().stream()

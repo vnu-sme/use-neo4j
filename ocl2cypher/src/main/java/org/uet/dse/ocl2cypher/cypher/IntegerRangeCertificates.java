@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import static org.uet.dse.ocl2cypher.graph.GraphObservation.isDefinedAttributeValue;
+
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,10 +12,9 @@ import org.uet.dse.ocl2cypher.graph.GraphModel;
 import org.uet.dse.ocl2cypher.graph.GraphValueCodec;
 import org.uet.dse.ocl2cypher.qcyp.QNode;
 
-/** Checked range witnesses, conditional on exact in-range Cypher integer ops.
- * Stored attribute payloads are checked against the concrete graph by Realization
- * before this conservative [MIN,MAX] certificate is consumed. Numeric variables
- * inherit the INT64 invariant from their already-certified realization binding. */
+/** Snapshot-bound ranges of defined Integer results for native Cypher operations.
+ * Zero divisors contribute typed bottom through the generated guard. Numeric
+ * variables inherit the range attached to their realization binding. */
 final class IntegerRangeCertificates {
     static final BigInteger MIN = BigInteger.valueOf(Long.MIN_VALUE);
     static final BigInteger MAX = BigInteger.valueOf(Long.MAX_VALUE);
@@ -62,6 +63,10 @@ final class IntegerRangeCertificates {
         if (e instanceof QNode.QExpr.Unary u
                 && u.operator == org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_SIZE) {
             // Collection size is always a non-negative integer bounded by Neo4j graph cardinality.
+            return bounded(BigInteger.ZERO, MAX);
+        }
+        if (e instanceof QNode.QExpr.Binary b
+                && b.operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_COUNT) {
             return bounded(BigInteger.ZERO, MAX);
         }
         if (e instanceof QNode.QExpr.IfExpr ifExpr && ifExpr.type.equals(org.uet.dse.ocl2cypher.runtime.OclType.INTEGER)) {
@@ -164,10 +169,7 @@ final class IntegerRangeCertificates {
         BigInteger lower = null;
         BigInteger upper = null;
         for (GraphModel.Node node : graph.nodes()) {
-            if (!"ATTRIBUTE_VALUE".equals(node.observationRole())
-                    || !attributeKey.equals(node.properties().get("attributeKey"))
-                    || !GraphValueCodec.DEFINED.equals(
-                            node.properties().get(GraphValueCodec.VALUE_STATE))) {
+            if (!isDefinedAttributeValue(node, attributeKey)) {
                 continue;
             }
             String payload = node.properties().get(GraphValueCodec.PAYLOAD);
@@ -194,14 +196,12 @@ final class IntegerRangeCertificates {
     private Optional<Certificate> divideOrModulo(
             org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp operator,
             Certificate dividend, Certificate divisor) {
-        // The interval premise deliberately excludes zero.  This permits a
-        // direct native operation without relying on row-dependent guards as
-        // part of the range proof.
-        if (divisor.lower.signum() <= 0 && divisor.upper.signum() >= 0) {
-            return Optional.empty();
-        }
         List<BigInteger> numerators = candidates(dividend.lower, dividend.upper);
         List<BigInteger> denominators = candidates(divisor.lower, divisor.upper);
+        // Zero contributes bottom through numericDivision's guard, so only
+        // nonzero denominators contribute defined values to this interval.
+        denominators.removeIf(value -> value.signum() == 0);
+        if (denominators.isEmpty()) return bounded(BigInteger.ZERO, BigInteger.ZERO);
         BigInteger quotientLo = null;
         BigInteger quotientHi = null;
         for (BigInteger a : numerators) {
@@ -212,16 +212,13 @@ final class IntegerRangeCertificates {
             }
         }
         var quotient = bounded(quotientLo, quotientHi);
-        if (quotient.isEmpty()) return Optional.empty(); // includes MIN/-1
-        if (operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.INTEGER_DIVIDE) {
-            if (dividend.lower.equals(dividend.upper)
-                    && divisor.lower.equals(divisor.upper)) {
-                BigInteger productValue = divisor.lower.multiply(quotientLo);
-                var product = bounded(productValue, productValue);
-                if (product.isEmpty()) return Optional.empty();
-                return bounded(quotientLo, quotientHi);
-            }
-            return bounded(quotientLo, quotientHi);
+        if (quotient.isEmpty()
+                || operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.INTEGER_DIVIDE) {
+            return quotient;
+        }
+        if (dividend.lower.equals(dividend.upper) && divisor.lower.equals(divisor.upper)) {
+            BigInteger exact = dividend.lower.remainder(divisor.lower);
+            return bounded(exact, exact);
         }
 
         BigInteger maxAbsDivisor = divisor.lower.abs().max(divisor.upper.abs());
@@ -230,14 +227,6 @@ final class IntegerRangeCertificates {
                 ? BigInteger.ZERO : magnitude.negate();
         BigInteger remainderHi = dividend.upper.signum() <= 0
                 ? BigInteger.ZERO : magnitude;
-        if (dividend.lower.equals(dividend.upper)
-                && divisor.lower.equals(divisor.upper)) {
-            BigInteger productValue = divisor.lower.multiply(quotientLo);
-            var product = bounded(productValue, productValue);
-            if (product.isEmpty()) return Optional.empty();
-            BigInteger exact = dividend.lower.remainder(divisor.lower);
-            return bounded(exact, exact);
-        }
         return bounded(remainderLo, remainderHi);
     }
 

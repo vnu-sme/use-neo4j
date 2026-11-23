@@ -17,7 +17,6 @@ final class FrontendError extends RuntimeException {
     static FrontendError error(String code, String message, SourceSpan span) {
         return new FrontendError(Diagnostic.builder(code, Stage.E_SM, message)
                 .span(span)
-                .rule("E-F")
                 .build());
     }
 }

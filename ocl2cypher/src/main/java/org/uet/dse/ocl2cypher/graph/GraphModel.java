@@ -28,8 +28,6 @@ public final class GraphModel {
     }
 
     /** Canonical relationship roles; each maps to one PGMM physical type. */
-    public static final String OBJECT_INSTANCE_OF =
-            Uml2GraphEncodingContract.Relationship.OBJECT_INSTANCE_OF;
     public static final String INSTANCE_OF = Uml2GraphEncodingContract.Relationship.INSTANCE_OF;
     public static final String HAS_ATTRIBUTE =
             Uml2GraphEncodingContract.Relationship.HAS_ATTRIBUTE;
@@ -92,6 +90,9 @@ public final class GraphModel {
     private final String modelKey;
     private final Map<String, Node> nodes = new LinkedHashMap<>();
     private final Map<String, Relationship> relationships = new LinkedHashMap<>();
+    private final Map<AdjacencyKey, List<Relationship>> adjacency = new HashMap<>();
+    private int indexedRelationshipCount = -1;
+    private record AdjacencyKey(String endpoint, String type, boolean incoming) { }
 
     public GraphModel(String modelKey) {
         this.modelKey = Objects.requireNonNull(modelKey, "model key");
@@ -118,6 +119,7 @@ public final class GraphModel {
             throw new IllegalStateException("G_DANGLING_ENDPOINT: " + r.stableKey);
         }
         relationships.put(r.stableKey, r);
+        indexedRelationshipCount = -1;
     }
 
     private void requireModelScope(String declaredModelKey,
@@ -147,24 +149,28 @@ public final class GraphModel {
 
     /** Outgoing relationships of a given physical type from a node. */
     public List<Relationship> outgoing(String fromKey, String physicalType) {
-        List<Relationship> r = new ArrayList<>();
-        for (Relationship rel : relationships.values()) {
-            if (rel.sourceKey.equals(fromKey) && rel.physicalType.equals(physicalType)) {
-                r.add(rel);
-            }
-        }
-        return r;
+        return adjacent(fromKey, physicalType, false);
     }
 
     /** Incoming relationships of a given physical type into a node. */
     public List<Relationship> incoming(String toKey, String physicalType) {
-        List<Relationship> r = new ArrayList<>();
-        for (Relationship rel : relationships.values()) {
-            if (rel.targetKey.equals(toKey) && rel.physicalType.equals(physicalType)) {
-                r.add(rel);
+        return adjacent(toKey, physicalType, true);
+    }
+
+    private List<Relationship> adjacent(String endpoint, String type, boolean incoming) {
+        // addRelationship invalidates explicitly; removals through the public values
+        // view are detected by size, preserving the existing mutable-view API.
+        if (indexedRelationshipCount != relationships.size()) {
+            adjacency.clear();
+            for (Relationship rel : relationships.values()) {
+                adjacency.computeIfAbsent(new AdjacencyKey(rel.sourceKey, rel.physicalType, false),
+                        key -> new ArrayList<>()).add(rel);
+                adjacency.computeIfAbsent(new AdjacencyKey(rel.targetKey, rel.physicalType, true),
+                        key -> new ArrayList<>()).add(rel);
             }
+            indexedRelationshipCount = relationships.size();
         }
-        return r;
+        return new ArrayList<>(adjacency.getOrDefault(new AdjacencyKey(endpoint, type, incoming), List.of()));
     }
 
     /** {@code Extends*} closure over direct subclass → superclass edges. */

@@ -98,6 +98,11 @@ public final class CypherArtifacts {
                 new PropertyAccess(e, CypherArtifacts.OCL_BOTTOM), new BooleanLiteral(true));
     }
 
+    static CypherExpr isDefinedBoolean(CypherExpr value, boolean expected) {
+        return new BinaryExpr(BinaryOp.AND, new UnaryExpr(UnaryOp.NOT, isBottom(value)),
+                new BinaryExpr(BinaryOp.EQUAL, payload(value), new BooleanLiteral(expected)));
+    }
+
     static CypherExpr or(CypherExpr left, CypherExpr right) {
         return new BinaryExpr(BinaryOp.OR, left, right);
     }

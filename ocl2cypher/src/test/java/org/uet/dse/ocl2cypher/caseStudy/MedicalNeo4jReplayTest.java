@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.caseStudy;
 
+import org.uet.dse.ocl2cypher.cypher.Serializer;
+
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.Map;
@@ -70,7 +72,7 @@ class MedicalNeo4jReplayTest {
                 return Result.failure(Stage.EXECUTION, "EXECUTION_FAILED",
                         setupFailure.getMessage());
             }
-            return Neo4jExecutionAdapter.execute(session, artifact, Map.of(), graph);
+            return Neo4jExecutionAdapter.execute(session, Serializer.serialize(artifact), Map.of(), graph);
         }
 
         @Override

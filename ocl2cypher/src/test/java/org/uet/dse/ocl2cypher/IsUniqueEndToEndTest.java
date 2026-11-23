@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -7,7 +9,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.api.CoreOracle;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.api.ValueQueryRequest;
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Neo4jCypherParserGate;
@@ -85,8 +87,8 @@ class IsUniqueEndToEndTest {
 
     @Test
     void collectionValuedProjectionRemainsOutsideTheAdmittedFragment() {
-        var result = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextless("Set{1}->isUnique(x | Set{x})"), schema());
+        var result = ExpressionChecks.parse(
+                Request.contextless("Set{1}->isUnique(x | Set{x})"), schema());
         assertTrue(result.isFailure());
         assertEquals("N_UNSUPPORTED_CONSTRUCT", result.primaryDiagnostic().code());
     }

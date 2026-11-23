@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.math.BigInteger;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -23,8 +25,7 @@ class IntegerSumCertificateTest {
                 CoreExpr.UnaryOp.COLLECTION_SUM, source, OclType.INTEGER);
     }
     private static org.uet.dse.ocl2cypher.diagnostics.Result<CypherAst.GeneratedArtifact> realize(QNode.QExpr e) {
-        return Realization.realize(new QQuery(e, null, QQuery.QResultShape.SCALAR,
-                QQuery.QueryMode.VALUE, e.type, null, null, false), new GraphModel("sum"), CypherAst.Dialect.CYPHER_5);
+        return Realization.realize(ExpressionChecks.invariant(e, null, null), new GraphModel("sum"), CypherAst.Dialect.CYPHER_5);
     }
     private static void accepted(QNode.QExpr e, BigInteger expected) {
         var c = new IntegerRangeCertificates().certify(e).orElseThrow();

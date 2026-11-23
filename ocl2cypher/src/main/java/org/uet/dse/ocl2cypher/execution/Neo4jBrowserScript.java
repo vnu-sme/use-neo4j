@@ -1,6 +1,5 @@
 package org.uet.dse.ocl2cypher.execution;
 
-import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
 
@@ -28,20 +27,17 @@ public final class Neo4jBrowserScript {
     }
 
     public static String selfContained(Serializer.Serialized serialized,
-                                       CypherAst.GeneratedArtifact artifact,
                                        GraphModel graph) {
-        return selfContained(serialized, artifact, graph, Map.of());
+        return selfContained(serialized, graph, Map.of());
     }
 
     public static String selfContained(Serializer.Serialized serialized,
-                                       CypherAst.GeneratedArtifact artifact,
                                        GraphModel graph,
                                        Map<String, Object> publicParameters) {
         Objects.requireNonNull(serialized, "serialized");
-        Objects.requireNonNull(artifact, "artifact");
         Objects.requireNonNull(graph, "graph");
         Map<String, Object> parameters = Neo4jExecutionAdapter.buildParamMap(
-                artifact, publicParameters, graph);
+                serialized, publicParameters, graph);
         return inlineParameters(serialized.cypherText(), parameters);
     }
 

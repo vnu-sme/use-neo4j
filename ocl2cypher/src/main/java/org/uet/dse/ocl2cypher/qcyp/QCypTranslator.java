@@ -5,8 +5,6 @@ import java.util.List;
 import org.uet.dse.ocl2cypher.core.CoreDeclaration;
 import org.uet.dse.ocl2cypher.core.CoreExpr;
 import org.uet.dse.ocl2cypher.core.CoreInvariant;
-import org.uet.dse.ocl2cypher.core.CoreQuery;
-import org.uet.dse.ocl2cypher.core.CoreUnit;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
 import org.uet.dse.ocl2cypher.diagnostics.Stage;
 import org.uet.dse.ocl2cypher.runtime.OclType;
@@ -14,89 +12,28 @@ import org.uet.dse.ocl2cypher.runtime.OclType;
 /**
  * {@code T_G}: typed Core OCL_IR to Q_CYP.
  *
- * <p>The public translation is {@code T_I × G × QueryMode → Q_CYP}. A
- * well-formed source body never depends on the concrete snapshot contents to
- * type-check; a fresh auxiliary binder is allocated for scans.
+ * <p>Invariant bodies are translated independently of concrete snapshot contents.
+ * Fresh auxiliary binders are allocated for scans.
  */
 public final class QCypTranslator {
 
     private QCypTranslator() {
     }
 
-    /** Translate an invariant only to its violation-ID query. */
+    /** Translate one invariant to its violation-ID query. */
     public static Result<QQuery> translate(CoreInvariant invariant) {
-        return translate(invariant, QQuery.QueryMode.VIOLATIONS);
-    }
-
-    /** Translate an independent query only to its tagged VALUE query. */
-    public static Result<QQuery> translate(CoreQuery query) {
-        return translate(query, QQuery.QueryMode.VALUE);
-    }
-
-    private static Result<QQuery> translate(CoreUnit unit, QQuery.QueryMode mode) {
         try {
-            QQuery q = switch (mode) {
-                case VIOLATIONS -> {
-                    if (!unit.isInvariant()) {
-                        yield failure("T_Q_VIOLATIONS_ONLY_FOR_INVARIANT",
-                                "VIOLATIONS requires an invariant unit");
-                    }
-                    QNode.QExpr body = NormQ.normalizeExpr(transE(unit.body()));
-                    if (!body.type.equals(OclType.BOOLEAN)) {
-                        throw new IllegalStateException("invariant body must be Boolean3");
-                    }
-                    yield new QQuery(body, null, QQuery.QResultShape.IDS,
-                            QQuery.QueryMode.VIOLATIONS, null,
-                            unit.contextClassKey(), unit.selfVariable(), true);
-                }
-                case VALUE -> {
-                    if (unit.mode() != CoreUnit.Mode.QUERY_VALUE) {
-                        yield failure("T_Q_VALUE_REQUIRES_QUERY",
-                                "VALUE requires an explicit QUERY_VALUE unit");
-                    }
-                    if (needsPlan(unit.body())) {
-                        QNode.QPlan plan = NormQ.normalizePlan(transP(unit.body()));
-                        OclType rt = plan.type;
-                        QQuery.QResultShape shape = rt.kind() == OclType.Kind.SET
-                                ? QQuery.QResultShape.SET
-                                : (rt.kind() == OclType.Kind.BAG ? QQuery.QResultShape.BAG
-                                        : QQuery.QResultShape.SCALAR);
-                        yield new QQuery(null, plan, shape, QQuery.QueryMode.VALUE, rt,
-                                unit.contextClassKey(), unit.selfVariable(), false);
-                    }
-                    QNode.QExpr expr = NormQ.normalizeExpr(transE(unit.body()));
-                    OclType rt = expr.type;
-                    QQuery.QResultShape shape;
-                    if (rt.isCollection()) {
-                        shape = rt.kind() == OclType.Kind.SET ? QQuery.QResultShape.SET
-                                : QQuery.QResultShape.BAG;
-                    } else {
-                        shape = QQuery.QResultShape.SCALAR;
-                    }
-                    yield new QQuery(expr, null, shape, QQuery.QueryMode.VALUE, rt,
-                            unit.contextClassKey(), unit.selfVariable(), false);
-                }
-            };
-            // Q -> Q_opt: share repeated pure navigations before realization.
-            q = QOptimizer.optimize(q);
-            List<QValidator.Error> wellFormedness = QValidator.validate(q);
-            if (!wellFormedness.isEmpty()) {
-                throw new IllegalStateException("T_QCYP_WELL_FORMEDNESS: " + wellFormedness);
+            QNode.QExpr body = NormQ.normalizeExpr(transE(invariant.body()));
+            QQuery query = QOptimizer.optimize(new QQuery(body,
+                    invariant.contextClassKey(), invariant.selfVariable()));
+            List<QValidator.Error> errors = QValidator.validate(query);
+            if (!errors.isEmpty()) {
+                throw new IllegalStateException("T_QCYP_WELL_FORMEDNESS: " + errors);
             }
-            return Result.success(q);
+            return Result.success(query);
         } catch (IllegalArgumentException | IllegalStateException e) {
             return Result.failure(Stage.T_G, "T_G_SYNTAX", e.getMessage());
         }
-    }
-
-    private static boolean needsPlan(CoreExpr e) {
-        return e instanceof CoreExpr.Navigation n && n.kind == CoreExpr.NavKind.TO_MANY
-                || e instanceof CoreExpr.AllInstances
-                || (e instanceof CoreExpr.Iterator
-                        && (e instanceof CoreExpr.Iterator it
-                                && (it.iteratorKind == CoreExpr.IteratorKind.SELECT
-                                        || it.iteratorKind == CoreExpr.IteratorKind.REJECT
-                                        || it.iteratorKind == CoreExpr.IteratorKind.COLLECT)));
     }
 
     static QNode.QExpr transE(CoreExpr e) {
@@ -288,9 +225,5 @@ public final class QCypTranslator {
             r.add(transE(x));
         }
         return List.copyOf(r);
-    }
-
-    private static QQuery failure(String code, String msg) {
-        throw new IllegalArgumentException(code + ": " + msg);
     }
 }

@@ -40,11 +40,6 @@ public final class CoreLowering {
         if (admissionFailure.isPresent()) {
             return Result.failure(admissionFailure.get());
         }
-        if (!OclType.BOOLEAN.equals(invariant.specification.bodyExpression.type)) {
-            return Result.failure(Diagnostic.error(Stage.N_SM, "N_INVARIANT_TYPE",
-                    "invariant body must be Boolean, found "
-                            + invariant.specification.bodyExpression.type));
-        }
         try {
             OmgContext context = new OmgContext(sm);
             OmgAs.Variable contextVariable = invariant.specification.contextVariable;
@@ -59,33 +54,6 @@ public final class CoreLowering {
             CoreExpr body = lowerOmg(context, invariant.specification.bodyExpression);
             return Result.success(new CoreInvariant(invariant.name,
                     document.contextClassKey, self, body));
-        } catch (CoreLowerError error) {
-            return Result.failure(error.diagnostic());
-        }
-    }
-
-    /** Lower a public OMG {@code ExpressionInOcl} value query directly by declaration identity. */
-    public static Result<CoreQuery> lowerValueQuery(SchemaModel sm,
-                                                    OmgAs.ExpressionInOcl query) {
-        Optional<Diagnostic> admissionFailure =
-                Admission.checkQueryExpression(query.bodyExpression);
-        if (admissionFailure.isPresent()) {
-            return Result.failure(admissionFailure.get());
-        }
-        try {
-            OmgContext context = new OmgContext(sm);
-            CoreDeclaration self = null;
-            String contextClassKey = null;
-            if (query.contextVariable != null) {
-                if (query.contextVariable.type == null || !query.contextVariable.type.isClass()) {
-                    return Result.failure(Diagnostic.error(Stage.N_SM, "N_QUERY_CONTEXT_TYPE",
-                            "value-query context variable must have a class type"));
-                }
-                contextClassKey = query.contextVariable.type.className();
-                self = context.declare(query.contextVariable, CoreDeclaration.Kind.SELF);
-            }
-            CoreExpr body = lowerOmg(context, query.bodyExpression);
-            return Result.success(new CoreQuery(contextClassKey, self, body));
         } catch (CoreLowerError error) {
             return Result.failure(error.diagnostic());
         }
@@ -187,21 +155,14 @@ public final class CoreLowering {
                             || context.schema.conforms(target.referredType, source.type().className()))) {
                     throw lowerError("N_TYPE_OPERATION", "type operations require resolved related class types");
                 }
-            }
-            if (kind == OclOperation.OCL_IS_TYPE_OF
-                    || kind == OclOperation.OCL_IS_KIND_OF) {
-                requireOmgArity(operation, 1);
-                OmgAs.TypeExp type = (OmgAs.TypeExp) operation.argument.get(0);
+                if (kind == OclOperation.OCL_AS_TYPE) {
+                    return new CoreExpr.TypeCast(node.span, source, target.referredType);
+                }
                 return new CoreExpr.TypeTest(node.span,
                         kind == OclOperation.OCL_IS_TYPE_OF
                                 ? CoreExpr.TypeTestKind.EXACT_TYPE
                                 : CoreExpr.TypeTestKind.CONFORMS_TO,
-                        source, type.referredType);
-            }
-            if (kind == OclOperation.OCL_AS_TYPE) {
-                requireOmgArity(operation, 1);
-                return new CoreExpr.TypeCast(node.span, source,
-                        ((OmgAs.TypeExp) operation.argument.get(0)).referredType);
+                        source, target.referredType);
             }
             if (operation.argument.isEmpty()) {
                 return new CoreExpr.Unary(node.span, mapUnary(kind), source, node.type);
@@ -231,9 +192,7 @@ public final class CoreLowering {
                 default -> throw lowerError("N_UNSUPPORTED_ITERATOR",
                         "unknown resolved iterator " + iterator.name);
             };
-            CoreExpr.CollectionKind sourceKind = source.type().kind() == OclType.Kind.SET
-                    ? CoreExpr.CollectionKind.SET : CoreExpr.CollectionKind.BAG;
-            return new CoreExpr.Iterator(node.span, kind, sourceKind, source, declaration,
+            return new CoreExpr.Iterator(node.span, kind, source, declaration,
                     body, node.type);
         }
         if (node instanceof OmgAs.CollectionLiteralExp collection) {

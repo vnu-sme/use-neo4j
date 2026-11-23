@@ -4,7 +4,7 @@ import static org.uet.dse.ocl2cypher.plugin.ui.WorkbenchStyle.*;
 
 import org.neo4j.driver.*;
 import org.tzi.use.gui.main.MainWindow;
-import org.uet.dse.ocl2cypher.cypher.CypherAst;
+import static org.uet.dse.ocl2cypher.cypher.CypherAst.Dialect.CYPHER_5;
 import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
 import org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter;
@@ -69,8 +69,7 @@ public class Ocl2CypherDialog extends JDialog {
 
     private final AtomicReference<ConnectedDriver> driverRef = new AtomicReference<>();
     private final AtomicReference<LoadPreparation> inputRef = new AtomicReference<>();
-    private final AtomicReference<GraphBuilder.GraphBuildArtifact> graphRef = new AtomicReference<>();
-    private final AtomicReference<CypherAst.GeneratedArtifact> artifactRef = new AtomicReference<>();
+    private final AtomicReference<FileCompilation> compilationRef = new AtomicReference<>();
     private final AtomicReference<Serializer.Serialized> serializedRef = new AtomicReference<>();
     private final AtomicReference<MaterializedGraph> materializedRef = new AtomicReference<>();
     private final AtomicReference<UseEvaluationAdapter.Result> useEvaluationRef = new AtomicReference<>();
@@ -199,7 +198,7 @@ public class Ocl2CypherDialog extends JDialog {
     private JComponent graphCard() {
         JPanel tools = panel(new FlowLayout(FlowLayout.RIGHT, 4, 0), SURFACE);
         JButton schema = button("Schema", false);
-        schema.setToolTipText("Return to the schema-only graph");
+        schema.setToolTipText("Return to the class overview");
         JButton plus = icon("+", "Zoom in"), minus = icon("−", "Zoom out"), fit = icon("⛶", "Fit graph"), legend = icon("▽", "Toggle legend");
         schema.addActionListener(e -> graph.resetToSchema());
         plus.addActionListener(e -> graph.zoomBy(1.18)); minus.addActionListener(e -> graph.zoomBy(1 / 1.18));
@@ -305,11 +304,7 @@ public class Ocl2CypherDialog extends JDialog {
             @Override protected LoadPreparation doInBackground() {
                 Result<ModelInputBundle> loaded = UseSoilInput.load(modelPath, snapshotPath, constraintsPath);
                 if (loaded.isFailure()) throw new WorkflowException("Load failed:\n" + diagnostics(loaded));
-                publish("Building the canonical graph …");
-                Result<GraphBuilder.GraphBuildArtifact> built = GraphBuilder.build(
-                        loaded.value().schema(), loaded.value().snapshot());
-                if (built.isFailure()) throw new WorkflowException("Graph build failed:\n" + diagnostics(built));
-                return new LoadPreparation(loaded.value(), built.value(), constraintsPath);
+                return new LoadPreparation(loaded.value(), loaded.value().preparedGraph(), constraintsPath);
             }
 
             @Override protected void process(List<String> messages) {
@@ -352,7 +347,6 @@ public class Ocl2CypherDialog extends JDialog {
                 try {
                     GraphLoadOutcome outcome = get();
                     inputRef.set(prepared);
-                    graphRef.set(prepared.graph());
                     materializedRef.set(new MaterializedGraph(connection, graphModel));
                     graph.setGraph(graphModel);
                     populateInvariants(prepared.input().invariants());
@@ -397,30 +391,36 @@ public class Ocl2CypherDialog extends JDialog {
         if (input == null) { warn("Load files first."); return; }
         String name = invariantName.getText().trim();
         if (name.isEmpty() || input.invariants().stream().noneMatch(i -> i.name().equals(name))) { warn("Choose an invariant from the loaded list."); return; }
-        if (!showTranslation) clearCompilation();
         busy(true); status((showTranslation ? "Translating '" : "Compiling '") + name + "' …");
         try {
-            Result<FileCompilation> compiled = ModelInputCompiler.compile(input, name, CypherAst.Dialect.CYPHER_5);
-            if (compiled.isFailure()) { status((showTranslation ? "Translation" : "Compilation") + " failed:\n" + diagnostics(compiled)); return; }
+            FileCompilation compiled = showTranslation ? compilationRef.get() : null;
+            if (compiled == null || compiled.input() != input
+                    || !compiled.sourceInvariant().name().equals(name)) {
+                clearCompilation();
+                Result<FileCompilation> result = ModelInputCompiler.compile(
+                        input, name, CYPHER_5, prepared.graph());
+                if (result.isFailure()) { status((showTranslation ? "Translation" : "Compilation") + " failed:\n" + diagnostics(result)); return; }
+                compiled = result.value();
+                compilationRef.set(compiled);
+            }
             translate.setEnabled(true);
             if (showTranslation) {
-                artifactRef.set(compiled.value().cypherAst());
-                serializedRef.set(compiled.value().serializedCypher());
-                cypher.setText(compiled.value().serializedCypher().cypherText()); cypher.setCaretPosition(0);
+                serializedRef.set(compiled.serializedCypher());
+                cypher.setText(compiled.serializedCypher().cypherText()); cypher.setCaretPosition(0);
                 ConnectedDriver connection = driverRef.get();
-                GraphBuilder.GraphBuildArtifact built = graphRef.get();
-                execute.setEnabled(connection != null && built != null
-                        && isMaterialized(connection, built.graph()));
-                status("Translated '" + name + "' successfully.\nDialect: Cypher 5\nParameters: " + compiled.value().serializedCypher().parameters());
+                execute.setEnabled(connection != null
+                        && isMaterialized(connection, prepared.graph().graph()));
+                status("Translated '" + name + "' successfully.\nDialect: Cypher 5\nParameters: " + compiled.serializedCypher().parameters());
             } else status("Compiled '" + name + "' successfully. The typed OCL expression is ready for Cypher 5 translation.");
         } catch (Exception ex) { status("Compilation error: " + message(ex)); }
         finally { busy(false); }
     }
 
     private void executeQuery() {
-        Serializer.Serialized serialized = serializedRef.get(); GraphBuilder.GraphBuildArtifact built = graphRef.get(); ConnectedDriver c = driverRef.get();
+        Serializer.Serialized serialized = serializedRef.get(); ConnectedDriver c = driverRef.get();
         LoadPreparation prepared = inputRef.get();
-        if (serialized == null || built == null || prepared == null) { warn("Compile and translate OCL first."); return; }
+        if (serialized == null || prepared == null) { warn("Compile and translate OCL first."); return; }
+        GraphBuilder.GraphBuildArtifact built = prepared.graph();
         if (c == null) { warn("Connect to Neo4j first."); return; }
         if (!isMaterialized(c, built.graph())) {
             execute.setEnabled(false);
@@ -429,7 +429,6 @@ public class Ocl2CypherDialog extends JDialog {
         }
         if (!queryRunning.compareAndSet(false, true)) { status("A query is already running."); return; }
 
-        CypherAst.GeneratedArtifact artifact = artifactRef.get();
         Path modelPath = prepared.input().schemaPath();
         Path snapshotPath = prepared.input().snapshotPath();
         Path constraintsPath = prepared.oclPath();
@@ -441,17 +440,15 @@ public class Ocl2CypherDialog extends JDialog {
         new SwingWorker<QueryOutcome, String>() {
             @Override protected QueryOutcome doInBackground() throws Exception {
                 long totalStart = System.nanoTime();
-                long materializeMillis = 0;
-                boolean reusedGraph = true;
                 try (Session session = c.driver().session(SessionConfig.forDatabase(c.database()))) {
                     publish("Executing generated Cypher against the graph loaded in Neo4j …");
                     long queryStart = System.nanoTime();
                     Result<Neo4jExecutionAdapter.ExecutionResult> run =
-                            Neo4jExecutionAdapter.execute(session, artifact, Map.of(), built.graph());
+                            Neo4jExecutionAdapter.execute(session, serialized, Map.of(), built.graph());
                     long queryMillis = elapsedMillis(queryStart);
                     if (run.isFailure()) {
-                        return QueryOutcome.failure("Execution failed:\n" + diagnostics(run),
-                                materializeMillis, queryMillis, elapsedMillis(totalStart), reusedGraph);
+                        return new QueryOutcome(false, List.of(),
+                                "Execution failed:\n" + diagnostics(run), elapsedMillis(totalStart));
                     }
 
                     List<String> violations = run.value().violationIds();
@@ -492,8 +489,7 @@ public class Ocl2CypherDialog extends JDialog {
                             .append(useMillis == 0 ? "reused/unavailable" : useMillis + " ms").append('\n')
                             .append("  Total: ").append(totalMillis).append(" ms\n")
                             .append("\nCypher:\n").append(serialized.cypherText()).append('\n');
-                    return QueryOutcome.success(violations, report.toString(), materializeMillis,
-                            queryMillis, useMillis, totalMillis, reusedGraph);
+                    return new QueryOutcome(true, violations, report.toString(), totalMillis);
                 }
             }
 
@@ -523,10 +519,10 @@ public class Ocl2CypherDialog extends JDialog {
                 } finally {
                     queryRunning.set(false);
                     ConnectedDriver currentConnection = driverRef.get();
-                    GraphBuilder.GraphBuildArtifact currentGraph = graphRef.get();
-                    execute.setEnabled(currentConnection != null && currentGraph != null
+                    LoadPreparation currentInput = inputRef.get();
+                    execute.setEnabled(currentConnection != null && currentInput != null
                             && serializedRef.get() != null
-                            && isMaterialized(currentConnection, currentGraph.graph()));
+                            && isMaterialized(currentConnection, currentInput.graph().graph()));
                     busy(false);
                 }
             }
@@ -574,8 +570,8 @@ public class Ocl2CypherDialog extends JDialog {
 
     private void populateResults(List<String> ids) { resultModel.setRowCount(0); for (int i = 0; i < ids.size(); i++) resultModel.addRow(new Object[]{i + 1, ids.get(i), "Violation"}); }
     private void filter(String value) { try { resultSorter.setRowFilter(value.isBlank() ? null : RowFilter.regexFilter("(?i)" + value)); } catch (java.util.regex.PatternSyntaxException ignored) { } }
-    private void clearCompilation() { artifactRef.set(null); serializedRef.set(null); translate.setEnabled(false); execute.setEnabled(false); cypher.setText(""); resultText.setText(""); resultModel.setRowCount(0); }
-    private void clearLoaded() { inputRef.set(null); graphRef.set(null); materializedRef.set(null); useEvaluationRef.set(null); compile.setEnabled(false); clearCompilation(); invariantRows.removeAll(); graph.setGraph(null); }
+    private void clearCompilation() { compilationRef.set(null); serializedRef.set(null); translate.setEnabled(false); execute.setEnabled(false); cypher.setText(""); resultText.setText(""); resultModel.setRowCount(0); }
+    private void clearLoaded() { inputRef.set(null); materializedRef.set(null); useEvaluationRef.set(null); compile.setEnabled(false); clearCompilation(); invariantRows.removeAll(); graph.setGraph(null); }
     private void status(String value) { statusText.setText(value); statusText.setCaretPosition(statusText.getDocument().getLength()); }
     private void busy(boolean yes) { setCursor(Cursor.getPredefinedCursor(yes ? Cursor.WAIT_CURSOR : Cursor.DEFAULT_CURSOR)); }
     private String diagnostics(Result<?> r) { return r.diagnostics().stream().map(Object::toString).reduce((a, b) -> a + "\n" + b).orElse("Unknown error"); }
@@ -588,10 +584,9 @@ public class Ocl2CypherDialog extends JDialog {
 
     private String desktopCypher() {
         Serializer.Serialized serialized = serializedRef.get();
-        CypherAst.GeneratedArtifact artifact = artifactRef.get();
-        GraphBuilder.GraphBuildArtifact built = graphRef.get();
-        if (serialized == null || artifact == null || built == null) return cypher.getText();
-        return Neo4jBrowserScript.selfContained(serialized, artifact, built.graph());
+        FileCompilation compiled = compilationRef.get();
+        if (serialized == null || compiled == null) return cypher.getText();
+        return Neo4jBrowserScript.selfContained(serialized, compiled.graph().graph());
     }
 
     private void copyDesktopCypher() {
@@ -640,21 +635,9 @@ public class Ocl2CypherDialog extends JDialog {
         private WorkflowException(String message) { super(message); }
     }
     private record QueryOutcome(boolean success, List<String> violations, String report,
-                                long materializeMillis, long queryMillis, long useMillis,
-                                long totalMillis, boolean reusedGraph) {
-        private static QueryOutcome success(List<String> violations, String report,
-                                            long materializeMillis, long queryMillis,
-                                            long useMillis, long totalMillis,
-                                            boolean reusedGraph) {
-            return new QueryOutcome(true, List.copyOf(violations), report, materializeMillis,
-                    queryMillis, useMillis, totalMillis, reusedGraph);
-        }
-
-        private static QueryOutcome failure(String report, long materializeMillis,
-                                            long queryMillis, long totalMillis,
-                                            boolean reusedGraph) {
-            return new QueryOutcome(false, List.of(), report, materializeMillis,
-                    queryMillis, 0, totalMillis, reusedGraph);
+                                long totalMillis) {
+        private QueryOutcome {
+            violations = List.copyOf(violations);
         }
     }
 

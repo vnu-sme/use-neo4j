@@ -34,8 +34,8 @@ public final class ValidRepChecker {
 
     public static Result<Witness> check(SchemaModel sm, Snapshot sn, GraphModel g) {
         try {
-            Result<Uml2GraphEncodingContract.Witness> contract =
-                    Uml2GraphEncodingContract.validate(g);
+            Result<GraphEncodingValidator.Witness> contract =
+                    GraphEncodingValidator.validate(g);
             if (contract.isFailure()) {
                 return failure(contract.primaryDiagnostic().code(),
                         contract.primaryDiagnostic().message());
@@ -87,7 +87,7 @@ public final class ValidRepChecker {
                 GraphModel.Relationship typing = relationship(g,
                         GraphKey.of(g.modelKey(), GraphKey.Kind.OBJECT_TYPING,
                                 o.stableId()));
-                if (!GraphModel.OBJECT_INSTANCE_OF.equals(typing.physicalType())
+                if (!GraphModel.INSTANCE_OF.equals(typing.physicalType())
                         || typing.projection() != GraphModel.Projection.TYPING
                         || !nodeKey.equals(typing.sourceKey())
                         || !GraphKey.clazz(g.modelKey(), o.dynamicClassKey())
@@ -113,7 +113,9 @@ public final class ValidRepChecker {
                 return failure("VALIDREP_GHOST_OBJECT", "source and graph object sets differ");
             }
             long typingCount = g.relationships().stream()
-                    .filter(r -> GraphModel.OBJECT_INSTANCE_OF.equals(r.physicalType()))
+                    .filter(r -> GraphModel.INSTANCE_OF.equals(r.physicalType()))
+                    .filter(r -> g.node(r.sourceKey()).labels().contains(
+                            Uml2GraphEncodingContract.Label.OBJECT))
                     .count();
             if (typingCount != sn.objects().size()) {
                 return failure("VALIDREP_OBJECT_TYPING",
@@ -206,7 +208,7 @@ public final class ValidRepChecker {
             for (UmlAttribute attr : applicableAttributes(sm, o.dynamicClassKey())) {
                 OclValue expected = sn.attributeSlot(o.stableId(), attr.name())
                         .orElseGet(() -> new OclValue.BottomValue(attr.declaredType()));
-                OclValue observed = GraphObservation.attribute(g, sm, o.stableId(),
+                OclValue observed = GraphTestObserver.attribute(g, sm, o.stableId(),
                         attr.ownerClassKey(), attr.name());
                 if (OclEquality.equal(expected, observed) != OclEquality.BoolKind.TRUE) {
                     return failure("VALIDREP_ATTRIBUTE", "attribute observation differs for "
@@ -223,7 +225,12 @@ public final class ValidRepChecker {
                 .filter(r -> GraphModel.OBJECT_HAS_ATTRIBUTE.equals(r.physicalType()))
                 .count();
         long actualTyping = g.relationships().stream()
-                .filter(r -> GraphModel.INSTANCE_OF.equals(r.physicalType())).count();
+                .filter(r -> GraphModel.INSTANCE_OF.equals(r.physicalType()))
+                .filter(r -> g.node(r.sourceKey()).labels().contains(
+                        Uml2GraphEncodingContract.Label.ATTRIBUTE_VALUE)
+                        && g.node(r.targetKey()).labels().contains(
+                                Uml2GraphEncodingContract.Label.ATTRIBUTE))
+                .count();
         if (actualOwnership != expectedSlots || actualTyping != expectedSlots) {
             return failure("VALIDREP_SLOT_ENCODING",
                     "source and graph slot-edge counts differ");

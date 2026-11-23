@@ -45,18 +45,18 @@ class GraphObserverCorrespondenceTest {
 
         // G-EXTENT and G-TYPE include subclass instances but preserve direct type.
         assertEquals(new LinkedHashSet<>(snapshot.objectsOfClass(schema, "Person")),
-                new LinkedHashSet<>(GraphObservation.objectsOfClass(
+                new LinkedHashSet<>(GraphTestObserver.objectsOfClass(
                         graph, schema, "Person")));
         assertEquals("Employee", GraphObservation.directType(graph, "p1"));
-        assertTrue(GraphObservation.conformsTo(graph, schema, "p1", "Person"));
+        assertTrue(GraphTestObserver.conformsTo(graph, schema, "p1", "Person"));
 
         // G-ATTR and G-BOTTOM: defined, explicitly stored bottom, and absent slot.
         assertOclEquals(snapshot.attributeSlot("p1", "label").orElseThrow(),
-                GraphObservation.attribute(graph, schema, "p1", "Person", "label"));
+                GraphTestObserver.attribute(graph, schema, "p1", "Person", "label"));
         assertEquals(new OclValue.BottomValue(OclType.BOOLEAN),
-                GraphObservation.attribute(graph, schema, "p1", "optionalFlag"));
+                GraphTestObserver.attribute(graph, schema, "p1", "optionalFlag"));
         assertEquals(new OclValue.BottomValue(OclType.STRING),
-                GraphObservation.attribute(graph, schema, "p2", "label"));
+                GraphTestObserver.attribute(graph, schema, "p2", "label"));
     }
 
     @Test
@@ -70,39 +70,39 @@ class GraphObserverCorrespondenceTest {
 
         // G-NAV1: exact one and no-link are distinguished by cardinality.
         assertEquals(snapshot.linkTargets(schema, "primaryItem", "p1", false, List.of()),
-                GraphObservation.linkTargets(graph, schema, "p1", "primaryItem",
+                GraphTestObserver.linkTargets(graph, schema, "p1", "primaryItem",
                         false, List.of()));
-        assertEquals(List.of(), GraphObservation.linkTargets(
+        assertEquals(List.of(), GraphTestObserver.linkTargets(
                 graph, schema, "p2", "primaryItem", false, List.of()));
 
         // G-NAVM: Set support and Bag multiplicity are both preserved.
         assertEquals(new LinkedHashSet<>(snapshot.linkTargets(
                         schema, "items", "p1", false, List.of())),
-                new LinkedHashSet<>(GraphObservation.linkTargets(
+                new LinkedHashSet<>(GraphTestObserver.linkTargets(
                         graph, schema, "p1", "items", false, List.of())));
         assertEquals(snapshot.linkTargets(schema, "tags", "p1", false, List.of()),
-                GraphObservation.linkTargets(graph, schema, "p1", "tags",
+                GraphTestObserver.linkTargets(graph, schema, "p1", "tags",
                         false, List.of()));
-        assertEquals(2, GraphObservation.linkTargets(
+        assertEquals(2, GraphTestObserver.linkTargets(
                 graph, schema, "p1", "tags", false, List.of()).size());
 
         // G-QUAL: order, declared codec and pointwise matching agree.
         assertEquals(snapshot.linkTargets(schema, "byCode", "p1", false, List.of(a)),
-                GraphObservation.linkTargets(graph, schema, "p1", "byCode",
+                GraphTestObserver.linkTargets(graph, schema, "p1", "byCode",
                         false, List.of(a)));
         assertEquals(snapshot.linkTargets(schema, "byCode", "p1", false, List.of(b)),
-                GraphObservation.linkTargets(graph, schema, "p1", "byCode",
+                GraphTestObserver.linkTargets(graph, schema, "p1", "byCode",
                         false, List.of(b)));
-        assertEquals(List.of(), GraphObservation.linkTargets(graph, schema, "p1",
+        assertEquals(List.of(), GraphTestObserver.linkTargets(graph, schema, "p1",
                 "byCode", false, List.of(new OclValue.StringValue("missing"))));
 
         // G-AC: both participant navigation and link-object identity agree.
         assertEquals(snapshot.linkTargets(schema, "project", "p1", false, List.of()),
-                GraphObservation.linkTargets(graph, schema, "p1", "project",
+                GraphTestObserver.linkTargets(graph, schema, "p1", "project",
                         false, List.of()));
         assertEquals(snapshot.associationClassObjects(
                         schema, "Assignment", "p1", List.of()),
-                GraphObservation.associationClassObjects(
+                GraphTestObserver.associationClassObjects(
                         graph, schema, "p1", "Assignment", List.of()));
 
         // G-MULT: the complete source/graph occurrence multiset has passed ValidRep.

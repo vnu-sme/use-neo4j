@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.execution;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.math.BigInteger;
@@ -50,8 +52,7 @@ class R1ParameterContractTest {
         Neo4jCypherParserGate.assertParses(text);
 
         Map<String, Object> wire = scalar(false, "Integer", "42");
-        Map<String, Object> physical = Neo4jValueCodec.buildParamMap(
-                realized.value(), Map.of("limit", wire));
+        Map<String, Object> physical = Neo4jValueCodec.buildParamMap(Serializer.serialize(realized.value()), Map.of("limit", wire));
         assertSame(wire, physical.get("limit"));
 
         CoreInterpreter.Env env = new CoreInterpreter.Env();
@@ -64,32 +65,27 @@ class R1ParameterContractTest {
     void malformedRawUnknownAndUncertifiedNumericInputsAreRejected() {
         var integerArtifact = artifactWithPublic("p", "Integer");
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.buildParamMap(integerArtifact, Map.of("p", 1L)));
+                () -> Neo4jValueCodec.buildParamMap(Serializer.serialize(integerArtifact), Map.of("p", 1L)));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.buildParamMap(integerArtifact,
-                        Map.of("p", scalar(false, "Integer", "01"))));
+                () -> Neo4jValueCodec.buildParamMap(Serializer.serialize(integerArtifact), Map.of("p", scalar(false, "Integer", "01"))));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.buildParamMap(integerArtifact,
-                        Map.of("p", scalar(false, "Integer", "9223372036854775808"))));
+                () -> Neo4jValueCodec.buildParamMap(Serializer.serialize(integerArtifact), Map.of("p", scalar(false, "Integer", "9223372036854775808"))));
 
         var unknown = artifactWithPublic("p", "Mystery");
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.buildParamMap(unknown,
-                        Map.of("p", scalar(false, "Mystery", "x"))));
+                () -> Neo4jValueCodec.buildParamMap(Serializer.serialize(unknown), Map.of("p", scalar(false, "Mystery", "x"))));
 
         var unknownGenerated = new CypherAst.GeneratedArtifact(
                 unknown.dialect(), unknown.query(), unknown.contract(),
                 List.of(new CypherAst.QueryParameter("__oclMystery", "Mystery",
                         CypherAst.QueryParameter.Origin.GENERATED, "x")));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.buildParamMap(unknownGenerated, Map.of()));
+                () -> Neo4jValueCodec.buildParamMap(Serializer.serialize(unknownGenerated), Map.of()));
 
         var realArtifact = artifactWithPublic("p", "Real");
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.buildParamMap(realArtifact,
-                        Map.of("p", scalar(false, "Real", "0.1"))));
-        assertDoesNotThrow(() -> Neo4jValueCodec.buildParamMap(realArtifact,
-                Map.of("p", scalar(false, "Real", "0.5"))));
+                () -> Neo4jValueCodec.buildParamMap(Serializer.serialize(realArtifact), Map.of("p", scalar(false, "Real", "0.1"))));
+        assertDoesNotThrow(() -> Neo4jValueCodec.buildParamMap(Serializer.serialize(realArtifact), Map.of("p", scalar(false, "Real", "0.5"))));
     }
 
     @Test
@@ -104,11 +100,9 @@ class R1ParameterContractTest {
                         "result", "String", false, null), List.of(modelKey));
         assertEquals(CypherAst.QueryParameter.Origin.GENERATED, modelKey.origin());
         assertEquals("experiment-model", modelKey.canonicalValue());
-        assertEquals("experiment-model", Neo4jValueCodec.buildParamMap(
-                artifact, Map.of()).get(modelKey.name()));
+        assertEquals("experiment-model", Neo4jValueCodec.buildParamMap(Serializer.serialize(artifact), Map.of()).get(modelKey.name()));
         assertThrows(IllegalArgumentException.class,
-                () -> Neo4jValueCodec.buildParamMap(artifact,
-                        Map.of(modelKey.name(), "caller-model")));
+                () -> Neo4jValueCodec.buildParamMap(Serializer.serialize(artifact), Map.of(modelKey.name(), "caller-model")));
     }
 
     @Test
@@ -176,12 +170,7 @@ class R1ParameterContractTest {
     }
 
     private static QQuery valueQuery(QNode.QExpr expression) {
-        QQuery.QResultShape shape = expression.type.kind() == OclType.Kind.SET
-                ? QQuery.QResultShape.SET
-                : expression.type.kind() == OclType.Kind.BAG
-                        ? QQuery.QResultShape.BAG : QQuery.QResultShape.SCALAR;
-        return new QQuery(expression, null, shape, QQuery.QueryMode.VALUE,
-                expression.type, null, null, false);
+        return ExpressionChecks.invariant(expression, null, null);
     }
 
     private static CypherAst.GeneratedArtifact artifactWithPublic(String name, String tag) {
@@ -225,7 +214,7 @@ class R1ParameterContractTest {
                 Map.of("modelKey", model, "objectKey", objectId)));
         graph.addRelationship(new GraphModel.Relationship(
                 GraphKey.of(model, GraphKey.Kind.OBJECT_TYPING, objectId, "Person"),
-                model, GraphModel.Projection.TYPING, GraphModel.OBJECT_INSTANCE_OF,
+                model, GraphModel.Projection.TYPING, GraphModel.INSTANCE_OF,
                 objectNode, classNode, Map.of("modelKey", model)));
         return graph;
     }

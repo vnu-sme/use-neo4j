@@ -20,7 +20,7 @@ public final class GraphBuilder {
     private GraphBuilder() {
     }
 
-    /** One build outcome whose {@code correspondence} is already the {@code ValidRep} witness {@code mu}. */
+    /** Graph, constructed object/node correspondence and schema catalogue. */
     public record GraphBuildArtifact(GraphModel graph,
                                      Map<String, String> correspondence,
                                      MetamodelTranslator.Catalogue catalogue) {
@@ -368,13 +368,12 @@ public final class GraphBuilder {
                         linkProps));
             }
         }
-        // ValidRepChecker also checks the encoding contract.
-        Result<ValidRepChecker.Witness> valid = ValidRepChecker.check(sm, sn, g);
+        Result<Boolean> valid = SnapshotValidator.check(sm, sn);
         if (valid.isFailure()) {
             return Result.failure(valid.primaryDiagnostic());
         }
         return Result.success(new GraphBuildArtifact(
-                g, valid.value().objectCorrespondence(), catalogue));
+                g, mu, catalogue));
     }
 
     private static String canonicalLinkTuple(

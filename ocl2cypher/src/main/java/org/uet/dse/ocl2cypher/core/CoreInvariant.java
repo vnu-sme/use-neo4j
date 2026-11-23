@@ -1,10 +1,13 @@
 package org.uet.dse.ocl2cypher.core;
 
-/** Typed Core carrier for one class invariant; only this carrier may request violations. */
-public final class CoreInvariant extends CoreUnit {
+import java.util.Objects;
 
-    public CoreInvariant(String name, String contextClassKey,
-                         CoreDeclaration selfVariable, CoreExpr body) {
-        super(name, contextClassKey, selfVariable, Mode.INVARIANT, body);
+/** Typed Core carrier for one class invariant and its context declaration. */
+public record CoreInvariant(String invariantName, String contextClassKey,
+                            CoreDeclaration selfVariable, CoreExpr body) {
+    public CoreInvariant {
+        Objects.requireNonNull(contextClassKey, "context class");
+        Objects.requireNonNull(selfVariable, "self variable");
+        Objects.requireNonNull(body, "body");
     }
 }

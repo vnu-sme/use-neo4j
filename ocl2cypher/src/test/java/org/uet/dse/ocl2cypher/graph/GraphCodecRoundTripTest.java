@@ -40,9 +40,9 @@ class GraphCodecRoundTripTest {
         GraphModel graph = successfulGraph(GraphBuilder.build(sm, sn));
 
         assertEquals(Boolean3.TRUE,
-                GraphObservation.attribute(graph, sm, "alice", "active"));
+                GraphTestObserver.attribute(graph, sm, "alice", "active"));
         assertEquals(Boolean3.FALSE,
-                GraphObservation.attribute(graph, sm, "bob", "active"));
+                GraphTestObserver.attribute(graph, sm, "bob", "active"));
     }
 
     @Test
@@ -57,7 +57,7 @@ class GraphCodecRoundTripTest {
         GraphModel graph = successfulGraph(GraphBuilder.build(sm, sn));
 
         assertEquals(new OclValue.StringValue("__BOTTOM__"),
-                GraphObservation.attribute(graph, sm, "alice", "token"));
+                GraphTestObserver.attribute(graph, sm, "alice", "token"));
     }
 
     @Test
@@ -73,7 +73,7 @@ class GraphCodecRoundTripTest {
         GraphModel graph = successfulGraph(GraphBuilder.build(sm, sn));
 
         assertEquals(new OclValue.ObjectValue(person, "bob"),
-                GraphObservation.attribute(graph, sm, "alice", "manager"));
+                GraphTestObserver.attribute(graph, sm, "alice", "manager"));
     }
 
     @Test
@@ -96,11 +96,11 @@ class GraphCodecRoundTripTest {
         GraphModel graph = successfulGraph(GraphBuilder.build(sm, sn));
 
         assertEquals(sn.attributeSlot("alice", "i").orElseThrow(),
-                GraphObservation.attribute(graph, sm, "alice", "i"));
+                GraphTestObserver.attribute(graph, sm, "alice", "i"));
         assertEquals(sn.attributeSlot("alice", "r").orElseThrow(),
-                GraphObservation.attribute(graph, sm, "alice", "r"));
+                GraphTestObserver.attribute(graph, sm, "alice", "r"));
         assertEquals(new OclValue.BottomValue(OclType.STRING),
-                GraphObservation.attribute(graph, sm, "alice", "missing"));
+                GraphTestObserver.attribute(graph, sm, "alice", "missing"));
     }
 
     @Test
@@ -155,7 +155,7 @@ class GraphCodecRoundTripTest {
                 slot.properties().get(GraphValueCodec.VALUE_STATE));
         assertFalse(slot.properties().containsKey(GraphValueCodec.PAYLOAD));
         assertEquals(new OclValue.BottomValue(OclType.STRING),
-                GraphObservation.attribute(graph, sm, "alice", "token"));
+                GraphTestObserver.attribute(graph, sm, "alice", "token"));
     }
 
     @Test
@@ -174,6 +174,26 @@ class GraphCodecRoundTripTest {
     }
 
     @Test
+    void codecIdsAreUnversionedAndLegacyIdsAreRejected() {
+        for (var entry : Map.of(OclType.BOOLEAN, "ocl-boolean",
+                OclType.INTEGER, "ocl-integer-decimal", OclType.REAL, "ocl-real-decimal",
+                OclType.STRING, "ocl-string", OclType.clazz("Person"), "ocl-object-reference")
+                .entrySet()) {
+            var type = entry.getKey();
+            assertEquals(entry.getValue(), GraphValueCodec.codecId(type));
+            var properties = new LinkedHashMap<>(Map.of(
+                    GraphValueCodec.VALUE_TYPE, type.toString(),
+                    GraphValueCodec.VALUE_STATE, GraphValueCodec.BOTTOM,
+                    GraphValueCodec.CODEC_ID, entry.getValue()));
+            assertEquals(new OclValue.BottomValue(type), GraphValueCodec.decode(type, properties));
+            properties.put(GraphValueCodec.CODEC_ID, entry.getValue() + "-v1");
+            var error = assertThrows(GraphValueCodec.CodecException.class,
+                    () -> GraphValueCodec.decode(type, properties));
+            assertEquals("G_CODEC_ID", error.code());
+        }
+    }
+
+    @Test
     void validRepRejectsMutatedCodecMetadata() {
         SchemaModel sm = personSchema(
                 UmlAttribute.of("Person", "active", OclType.BOOLEAN));
@@ -185,7 +205,7 @@ class GraphCodecRoundTripTest {
         GraphModel mutated = copyWithSlotProperty(original,
                 GraphKey.slot("m", "alice", "Person::active"),
                 GraphValueCodec.CODEC_ID,
-                "ocl-string-v1");
+                "ocl-string");
 
         Result<ValidRepChecker.Witness> result = ValidRepChecker.check(sm, sn, mutated);
 
@@ -268,7 +288,7 @@ class GraphCodecRoundTripTest {
                 .findFirst().orElseThrow();
 
         assertEquals("reviewer::1", link.properties().get("targetQualifier::0"));
-        assertEquals(List.of("employee"), GraphObservation.linkTargets(
+        assertEquals(List.of("employee"), GraphTestObserver.linkTargets(
                 graph, sm, "company", "employees", false, List.of(reviewer)));
     }
 

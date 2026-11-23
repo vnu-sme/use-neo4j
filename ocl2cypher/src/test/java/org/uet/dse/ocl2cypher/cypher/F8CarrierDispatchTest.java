@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -87,8 +89,9 @@ class F8CarrierDispatchTest {
                     query, G, CypherAst.Dialect.CYPHER_5);
             assertTrue(result.isSuccess(),
                     () -> expression.getClass().getSimpleName() + ": " + result.diagnostics());
-            assertEquals(CypherArtifacts.typeTag(expression.type),
-                    result.value().contract().elementTypeTag());
+            assertEquals(CypherAst.ResultShape.IDS, result.value().contract().shape());
+            assertTrue(Serializer.cypherText(result.value()).contains(
+                    CypherArtifacts.typeTag(expression.type)));
             assertDoesNotThrow(() -> CypherAstWellFormednessValidator.validate(result.value()));
             successes++;
         }
@@ -122,13 +125,7 @@ class F8CarrierDispatchTest {
     }
 
     private static QQuery valueQuery(QNode.QExpr expression) {
-        QQuery.QResultShape shape = switch (expression.type.kind()) {
-            case SET -> QQuery.QResultShape.SET;
-            case BAG -> QQuery.QResultShape.BAG;
-            default -> QQuery.QResultShape.SCALAR;
-        };
-        return new QQuery(expression, null, shape, QQuery.QueryMode.VALUE,
-                expression.type, null, null, false);
+        return ExpressionChecks.invariant(expression, null, null);
     }
 
     private static void collectConcreteSealedLeaves(Class<?> root, Set<String> leaves) {

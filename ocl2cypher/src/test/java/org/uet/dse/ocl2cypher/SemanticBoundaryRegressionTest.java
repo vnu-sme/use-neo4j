@@ -1,5 +1,9 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.graph.GraphTestObserver;
+
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import org.uet.dse.ocl2cypher.support.CapabilityEvidence;
 
 import static org.uet.dse.ocl2cypher.SemanticBoundaryFixtures.*;
@@ -25,7 +29,6 @@ import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
 import org.uet.dse.ocl2cypher.graph.GraphKey;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.graph.GraphObservation;
 import org.uet.dse.ocl2cypher.qcyp.NormQ;
 import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
@@ -55,9 +58,9 @@ class SemanticBoundaryRegressionTest {
         OclValue.IntegerValue one = new OclValue.IntegerValue(BigInteger.ONE);
 
         assertEquals(List.of("e1", "e1"),
-                GraphObservation.linkTargets(g, sm, "c", "employees", false, List.of(one)));
+                GraphTestObserver.linkTargets(g, sm, "c", "employees", false, List.of(one)));
         assertEquals(List.of("c", "c"),
-                GraphObservation.linkTargets(g, sm, "e1", "employer", true, List.of()));
+                GraphTestObserver.linkTargets(g, sm, "e1", "employer", true, List.of()));
     }
 
     @Test
@@ -66,9 +69,9 @@ class SemanticBoundaryRegressionTest {
         GraphModel bagGraph = GraphBuilder.build(qualifiedSchema(false), sn).value().graph();
         Snapshot uniqueSn = uniqueQualifiedSnapshot();
         GraphModel setGraph = GraphBuilder.build(qualifiedSchema(true), uniqueSn).value().graph();
-        assertEquals(3, GraphObservation.linkTargets(bagGraph, qualifiedSchema(false),
+        assertEquals(3, GraphTestObserver.linkTargets(bagGraph, qualifiedSchema(false),
                 "c", "employees").size());
-        assertEquals(2, GraphObservation.linkTargets(setGraph, qualifiedSchema(true),
+        assertEquals(2, GraphTestObserver.linkTargets(setGraph, qualifiedSchema(true),
                 "c", "employees").size());
     }
 
@@ -341,7 +344,7 @@ class SemanticBoundaryRegressionTest {
         String text = realizeViolationText(
                 "context Person inv ReflexiveCast: self.oclAsType(Person) = self", sm, sn);
 
-        assertTrue(text.contains("ObjectInstanceOf"), text);
+        assertTrue(text.contains("InstanceOf"), text);
         assertTrue(text.contains("`Extends`*1.."), text);
         assertTrue(text.contains(" OR EXISTS"), text);
     }
@@ -407,8 +410,7 @@ class SemanticBoundaryRegressionTest {
 
         CoreDeclaration self = new CoreDeclaration(1, "self", CoreDeclaration.Kind.SELF,
                 OclType.clazz("Person"));
-        QQuery query = new QQuery(derived, null, QQuery.QResultShape.IDS,
-                QQuery.QueryMode.VIOLATIONS, null, "Person", self, true);
+        QQuery query = new QQuery(derived, "Person", self);
         GraphModel graph = GraphBuilder.build(
                 SchemaModel.builder("m").clazz(UmlClass.of("Person")).build(),
                 Snapshot.builder().object("p", "Person").build()).value().graph();
@@ -437,8 +439,7 @@ class SemanticBoundaryRegressionTest {
                 new QNode.QExpr.Variable(span, outer), one, OclType.BOOLEAN);
         QNode.QExpr nested = new QNode.QExpr.Let(span, inner, two, refersToOuter);
         QNode.QExpr body = new QNode.QExpr.Let(span, outer, one, nested);
-        QQuery query = new QQuery(body, null, QQuery.QResultShape.IDS,
-                QQuery.QueryMode.VIOLATIONS, null, "Person", self, true);
+        QQuery query = new QQuery(body, "Person", self);
         GraphModel graph = GraphBuilder.build(
                 SchemaModel.builder("m").clazz(UmlClass.of("Person")).build(),
                 Snapshot.builder().object("p", "Person").build()).value().graph();
@@ -452,7 +453,7 @@ class SemanticBoundaryRegressionTest {
     }
 
     @Test
-    void valueModeProducesAStableTaggedResultContract() {
+    void attributeSubexpressionsProduceViolationIdQueries() {
         SchemaModel sm = SchemaModel.builder("m")
                 .clazz(UmlClass.of("Person"))
                 .attribute(new org.uet.dse.ocl2cypher.source.model.UmlAttribute(
@@ -460,43 +461,28 @@ class SemanticBoundaryRegressionTest {
                 .attribute(org.uet.dse.ocl2cypher.source.model.UmlAttribute.of("Person", "active", OclType.BOOLEAN))
                 .build();
         for (String attribute : List.of("age", "active")) {
-            var parsed = FrontendCompiler.compileValueQuery(
-                    org.uet.dse.ocl2cypher.api.ValueQueryRequest.contextual(
+            var parsed = ExpressionChecks.parse(
+                    org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request.contextual(
                             "self." + attribute, "Person"), sm);
             assertTrue(parsed.isSuccess(), () -> parsed.diagnostics().toString());
-            var lowered = CoreLowering.lowerValueQuery(sm, parsed.value());
+            var lowered = ExpressionChecks.lower(sm, parsed.value());
             assertTrue(lowered.isSuccess(), () -> lowered.diagnostics().toString());
-            var translated = QCypTranslator.translate(lowered.value());
+            var translated = ExpressionChecks.translate(lowered.value());
             assertTrue(translated.isSuccess(), () -> translated.diagnostics().toString());
             GraphModel graph = GraphBuilder.build(sm,
                     Snapshot.builder().object("p", "Person").build()).value().graph();
             var realized = Realization.realize(translated.value(), graph, CypherAst.Dialect.CYPHER_5);
             assertTrue(realized.isSuccess(), () -> attribute + ": " + realized.diagnostics().toString());
-            assertEquals(CypherAst.ResultShape.SCALAR, realized.value().contract().shape());
+            assertEquals(CypherAst.ResultShape.IDS, realized.value().contract().shape());
         }
     }
 
     @Test
-    void valueModeRejectsInvariantUnitsAndSupportsContextlessQueries() {
-        SchemaModel sm = SchemaModel.builder("m").clazz(UmlClass.of("Person")).build();
-        var parsed = FrontendCompiler.compile("context Person inv Always: true", sm);
-        assertTrue(parsed.isSuccess(), () -> parsed.diagnostics().toString());
-        var doc = parsed.value().get(0);
-        var invariant = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(invariant.isSuccess(), () -> invariant.diagnostics().toString());
-        assertTrue(invariant.value() instanceof org.uet.dse.ocl2cypher.core.CoreInvariant);
-
-        QNode.QExpr constant = new QNode.QExpr.Constant(SourceSpan.UNKNOWN,
-                OclType.INTEGER, BigInteger.ONE);
-        QQuery contextless = new QQuery(constant, null, QQuery.QResultShape.SCALAR,
-                QQuery.QueryMode.VALUE, OclType.INTEGER, null, null, false);
-        GraphModel graph = GraphBuilder.build(sm, Snapshot.builder().build()).value().graph();
-        var realized = Realization.realize(contextless, graph, CypherAst.Dialect.CYPHER_5);
-        assertTrue(realized.isSuccess(), () -> realized.diagnostics().toString());
-        String text = Serializer.cypherText(realized.value());
-        assertFalse(text.contains("MATCH"), text);
-        assertTrue(text.contains("RETURN"), text);
-        assertTrue(realized.value().parameters().isEmpty());
+    void invariantFrontendRejectsStandaloneValueExpressions() {
+        var schema = SchemaModel.builder("m").clazz(UmlClass.of("Person")).build();
+        var parsed = FrontendCompiler.compile("1 + 2", schema);
+        assertTrue(parsed.isFailure());
+        assertEquals("E_PARSE", parsed.primaryDiagnostic().code());
     }
 
     @Test
@@ -543,11 +529,10 @@ class SemanticBoundaryRegressionTest {
 
         for (CoreExpr.TypeTestKind kind : CoreExpr.TypeTestKind.values()) {
             QNode.QExpr test = new QNode.QExpr.TypeTest(span, kind, qBottom, "Person");
-            QQuery query = new QQuery(test, null, QQuery.QResultShape.SCALAR,
-                    QQuery.QueryMode.VALUE, OclType.BOOLEAN, null, null, false);
+            QQuery query = ExpressionChecks.invariant(test, null, null);
             var artifact = Realization.realize(query, graph, CypherAst.Dialect.CYPHER_5);
             assertTrue(artifact.isSuccess(), () -> artifact.diagnostics().toString());
-            var clause = (CypherAst.ReturnClause) artifact.value().query().clauses().get(0);
+            var clause = (CypherAst.ReturnClause) artifact.value().query().clauses().getLast();
             assertNotNull(clause);
             String cypher = Serializer.cypherText(artifact.value());
             assertTrue(cypher.contains("Class:Person"), cypher);
@@ -564,17 +549,17 @@ class SemanticBoundaryRegressionTest {
         for (String operation : List.of("oclIsTypeOf", "oclIsKindOf", "oclAsType")) {
             for (String expression : List.of("self." + operation + "(Vehicle)",
                     "self." + operation + "(UnknownClass)", "1." + operation + "(Person)")) {
-                var rejected = FrontendCompiler.compileValueQuery(
-                        org.uet.dse.ocl2cypher.api.ValueQueryRequest.contextual(expression, "Person"), schema);
+                var rejected = ExpressionChecks.parse(
+                        org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request.contextual(expression, "Person"), schema);
                 assertFalse(rejected.isSuccess(), expression);
                 assertFalse(rejected.diagnostics().isEmpty(), expression);
             }
             for (String target : List.of("Person", "Employee")) {
-                var accepted = FrontendCompiler.compileValueQuery(
-                        org.uet.dse.ocl2cypher.api.ValueQueryRequest.contextual(
+                var accepted = ExpressionChecks.parse(
+                        org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request.contextual(
                                 "self." + operation + "(" + target + ")", "Person"), schema);
                 assertTrue(accepted.isSuccess(), () -> accepted.diagnostics().toString());
-                var lowered = CoreLowering.lowerValueQuery(schema, accepted.value());
+                var lowered = ExpressionChecks.lower(schema, accepted.value());
                 assertTrue(lowered.isSuccess(), () -> lowered.diagnostics().toString());
             }
         }
@@ -596,4 +581,46 @@ class SemanticBoundaryRegressionTest {
         assertTrue(text.contains("__oclBottom"), text);
     }
 
+
+    @Test
+    void iteratorDeclarationsAndImplicitItPreserveScopeAndResults() {
+        var schema = SchemaModel.builder("iterator-scope")
+                .clazz(UmlClass.of("Person")).build();
+        var snapshot = Snapshot.builder().object("p", "Person").build();
+        for (String expression : List.of(
+                "Set{1, 2}->forAll(x | x > 0)",
+                "Set{1, 2}->forAll(x : Integer | x > 0)",
+                "Set{1, 2}->forAll(it > 0)",
+                "Set{1, 2}->select(x : Integer | x > 0)->size() = 2",
+                "Bag{1, 1}->collect(it + 1)->sum() = 4",
+                "let x = 99 in Set{1, 2}->forAll(x | x > 0) and x = 99")) {
+            var frontend = FrontendCompiler.compile("context Person inv Probe: "
+                    + expression, schema);
+            assertTrue(frontend.isSuccess(), () -> expression + ": " + frontend.diagnostics());
+            var document = frontend.value().get(0);
+            var core = CoreLowering.lower(schema, document, document.constraints.get(0));
+            assertTrue(core.isSuccess(), () -> expression + ": " + core.diagnostics());
+            assertTrue(org.uet.dse.ocl2cypher.core.CoreValidator.validate(
+                    schema, core.value()).isEmpty(), expression);
+            assertEquals(List.of(), CoreInterpreter.violations(schema, snapshot, core.value()),
+                    expression);
+        }
+    }
+
+    @Test
+    void malformedIteratorDeclarationsKeepTheirDiagnostics() {
+        var schema = SchemaModel.builder("iterator-errors")
+                .clazz(UmlClass.of("Person")).build();
+        for (var entry : java.util.Map.of(
+                "Set{1}->forAll(x : String | true)", "E_TYPE",
+                "Set{1}->forAll(x | x)", "E_TYPE",
+                "Set{1}->forAll(| true)", "E_ARITY",
+                "Set{1}->forAll(x | true", "E_PARSE",
+                "1->forAll(x | true)", "E_INVALID_CALL_SHAPE").entrySet()) {
+            var result = FrontendCompiler.compile("context Person inv Probe: "
+                    + entry.getKey(), schema);
+            assertTrue(result.isFailure(), entry.getKey());
+            assertEquals(entry.getValue(), result.primaryDiagnostic().code(), entry.getKey());
+        }
+    }
 }

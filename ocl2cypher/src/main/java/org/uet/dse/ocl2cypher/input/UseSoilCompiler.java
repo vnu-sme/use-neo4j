@@ -22,6 +22,7 @@ public final class UseSoilCompiler {
         if (loaded.isFailure()) {
             return Result.failure(loaded.diagnostics());
         }
-        return ModelInputCompiler.compile(loaded.value(), invariantName, dialect);
+        return ModelInputCompiler.compile(loaded.value(), invariantName, dialect,
+                loaded.value().preparedGraph());
     }
 }

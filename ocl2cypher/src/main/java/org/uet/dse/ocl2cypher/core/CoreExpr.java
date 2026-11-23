@@ -8,7 +8,7 @@ import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 
 /**
- * Typed Core expression — the direct children of one {@link CoreUnit}.
+ * Typed Core expression — the direct children of one {@link CoreInvariant}.
  *
  * <p>Every constructor keeps its static {@link OclType}. A literal's carrier
  * is the exact lexical value, not a lossy host literal: an integer token is
@@ -454,24 +454,20 @@ public abstract sealed class CoreExpr
 
     /**
      * One of {@code exists/forAll/select/reject/collect}, or the reviewed
-     * production extension {@code isUnique}, including the source kind
-     * ({@code SET} or {@code BAG}) that determines whether iteration is
-     * member-based or occurrence-based.
+     * production extension {@code isUnique}. The source expression's type
+     * distinguishes Set members from Bag occurrences.
      */
     public static final class Iterator extends CoreExpr {
         public final IteratorKind iteratorKind;
-        public final CollectionKind sourceKind;
         public final CoreExpr source;
         public final CoreDeclaration iterator;
         public final CoreExpr body;
         private final OclType resultType;
 
-        public Iterator(SourceSpan span, IteratorKind iteratorKind,
-                        CollectionKind sourceKind, CoreExpr source,
+        public Iterator(SourceSpan span, IteratorKind iteratorKind, CoreExpr source,
                         CoreDeclaration iterator, CoreExpr body, OclType resultType) {
             super(span);
             this.iteratorKind = Objects.requireNonNull(iteratorKind, "iterator kind");
-            this.sourceKind = Objects.requireNonNull(sourceKind, "source kind");
             this.source = Objects.requireNonNull(source, "source");
             this.iterator = Objects.requireNonNull(iterator, "iterator binder");
             this.body = Objects.requireNonNull(body, "iterator body");

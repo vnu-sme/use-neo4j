@@ -1,7 +1,15 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import java.util.Optional;
+import java.util.Set;
+import org.uet.dse.ocl2cypher.core.CoreDeclaration;
+import org.uet.dse.ocl2cypher.core.CoreExpr;
+import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
+import org.uet.dse.ocl2cypher.graph.GraphModel;
+import org.uet.dse.ocl2cypher.qcyp.QNode;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -32,5 +40,27 @@ class ExactBinary64CertificatesTest {
     private static boolean exact(String decimal) {
         return ExactBinary64Certificates.isExactlyBinary64(
                 ExactReal.of(new BigDecimal(decimal)));
+    }
+
+    @Test
+    void correlationUsesDeclarationIdentityAndKeepsIndependentValuesSeparate() {
+        var x = new CoreDeclaration(1, "x",
+                CoreDeclaration.Kind.LET,
+                org.uet.dse.ocl2cypher.runtime.OclType.REAL);
+        var y = new CoreDeclaration(1, "x", x.kind(), x.type());
+        var span = SourceSpan.UNKNOWN;
+        var first = new QNode.QExpr.Variable(span, x);
+        var repeated = new QNode.QExpr.Variable(span, x);
+        var independent = new QNode.QExpr.Variable(span, y);
+        var domain = new ExactBinary64Certificates.Certificate(Set.of(
+                ExactReal.of(BigInteger.ONE), ExactReal.of(BigInteger.ONE.shiftLeft(53))));
+        var checker = new ExactBinary64Certificates(new GraphModel("identity"));
+        var same = new QNode.QExpr.Binary(span,
+                CoreExpr.BinaryOp.NUMERIC_ADD, first, repeated, x.type());
+        var different = new QNode.QExpr.Binary(span,
+                CoreExpr.BinaryOp.NUMERIC_ADD, first, independent, x.type());
+        assertEquals(Set.of(ExactReal.of(BigInteger.TWO), ExactReal.of(BigInteger.ONE.shiftLeft(54))),
+                checker.certify(same, declaration -> Optional.of(domain)).orElseThrow().values());
+        assertTrue(checker.certify(different, declaration -> Optional.of(domain)).isEmpty());
     }
 }

@@ -2,6 +2,8 @@ package org.uet.dse.ocl2cypher.input;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -13,6 +15,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
 import org.uet.dse.ocl2cypher.api.CoreOracle;
+import org.uet.dse.ocl2cypher.cypher.CypherAst;
+import org.uet.dse.ocl2cypher.cypher.CypherAstWellFormednessValidator;
+import org.uet.dse.ocl2cypher.cypher.Neo4jCypherParserGate;
 import org.uet.dse.ocl2cypher.execution.UseEvaluationAdapter;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
@@ -56,6 +61,7 @@ class UseSoilInputTest {
                 example("shop-use-soil", "shop.soil"), "HasItems");
 
         assertTrue(compiled.isSuccess(), () -> compiled.diagnostics().toString());
+        assertSame(compiled.value().input().preparedGraph(), compiled.value().graph());
         assertEquals("HasItems", compiled.value().core().invariantName());
         assertFalse(compiled.value().serializedCypher().cypherText().isBlank());
         assertTrue(compiled.value().serializedCypher().cypherText().contains("RETURN"));
@@ -74,8 +80,37 @@ class UseSoilInputTest {
                 graph.value());
         assertTrue(ordinary.isSuccess(), () -> ordinary.diagnostics().toString());
         assertTrue(reused.isSuccess(), () -> reused.diagnostics().toString());
-        assertEquals(ordinary.value().serializedCypher().cypherText(),
-                reused.value().serializedCypher().cypherText());
+        assertSame(graph.value(), reused.value().graph());
+        assertEquals(ordinary.value().serializedCypher(), reused.value().serializedCypher());
+    }
+
+    @Test
+    void compilesInputBundlesWithoutACachedGraph() throws Exception {
+        var loaded = UseSoilInput.load(example("shop-use-soil", "shop.use"),
+                example("shop-use-soil", "shop.soil")).value();
+        var uncached = new ModelInputBundle(loaded.schemaPath(), loaded.snapshotPath(),
+                loaded.schema(), loaded.snapshot(), loaded.invariants());
+        var dialect = org.uet.dse.ocl2cypher.cypher.CypherAst.Dialect.CYPHER_5;
+        var cached = ModelInputCompiler.compile(loaded, "HasItems", dialect, loaded.preparedGraph());
+        var ordinary = ModelInputCompiler.compile(uncached, "HasItems", dialect);
+
+        assertTrue(cached.isSuccess(), () -> cached.diagnostics().toString());
+        assertTrue(ordinary.isSuccess(), () -> ordinary.diagnostics().toString());
+        assertEquals(cached.value().serializedCypher(), ordinary.value().serializedCypher());
+    }
+
+    @Test
+    void rejectsAPreparedGraphFromAnotherModel() throws Exception {
+        var input = UseSoilInput.load(example("shop-use-soil", "shop.use"),
+                example("shop-use-soil", "shop.soil")).value();
+        var foreign = new GraphBuilder.GraphBuildArtifact(
+                new org.uet.dse.ocl2cypher.graph.GraphModel("other"),
+                java.util.Map.of(), input.preparedGraph().catalogue());
+        var result = ModelInputCompiler.compile(input, "HasItems",
+                org.uet.dse.ocl2cypher.cypher.CypherAst.Dialect.CYPHER_5, foreign);
+
+        assertTrue(result.isFailure());
+        assertEquals("E_GRAPH_MODEL_KEY", result.primaryDiagnostic().code());
     }
 
     @Test
@@ -113,10 +148,10 @@ class UseSoilInputTest {
                 example("shop-use-soil", "shop.soil"));
 
         assertTrue(loaded.isSuccess(), () -> loaded.diagnostics().toString());
-        var prepared = GraphBuilder.build(loaded.value().schema(), loaded.value().snapshot());
-        assertTrue(prepared.isSuccess(), () -> prepared.diagnostics().toString());
-        assertEquals("Shop", prepared.value().graph().modelKey());
-        assertFalse(prepared.value().graph().nodes().isEmpty());
+        var prepared = loaded.value().preparedGraph();
+        assertNotNull(prepared);
+        assertEquals("Shop", prepared.graph().modelKey());
+        assertFalse(prepared.graph().nodes().isEmpty());
     }
 
     @Test
@@ -315,6 +350,89 @@ class UseSoilInputTest {
         assertTrue(malformed.isFailure());
         assertEquals("E_USE_SOIL_INPUT", malformed.primaryDiagnostic().code());
         assertTrue(malformed.primaryDiagnostic().message().contains("USE specification compilation failed"));
+    }
+
+    @Test
+    void numericCollectionsGuardedDivisionAndCorrelatedRealMatchUse(@TempDir Path directory) throws Exception {
+        Path use = directory.resolve("numeric.use");
+        Path soil = directory.resolve("numeric.soil");
+        Files.writeString(use, """
+                model NumericAdmission
+                class Person
+                attributes
+                  n : Integer
+                  d : Integer
+                  r : Real
+                  other : Real
+                end
+                constraints
+                context Person inv LiteralSize: Bag{1,2}->size() = 2
+                context Person inv LocalSize: let xs = Bag{1,2,2,-1} in xs->size() = 4
+                context Person inv CollectedSize: Person.allInstances()->collect(p | p.n)->size() = 4
+                context Person inv EmptyCollect: Person.allInstances()->select(p | false)->collect(p | p.n)->isEmpty()
+                context Person inv CountDuplicates: Bag{1,2,2,-1}->count(2) = 2
+                context Person inv UnionSize: Set{1}->union(Set{2})->size() = 2
+                context Person inv DirectDiv: self.n div self.d >= 0
+                context Person inv GuardedDiv: if self.d = 0 then true else self.n div self.d >= 0 endif
+                context Person inv DirectMod: self.n.mod(self.d) >= 0
+                context Person inv GuardedMod: if self.d = 0 then true else self.n.mod(self.d) >= 0 endif
+                context Person inv ZeroDiv: (self.n div 0).oclIsUndefined()
+                context Person inv ZeroMod: self.n.mod(0).oclIsUndefined()
+                context Person inv CorrelatedReal: self.r + self.r = self.r * 2.0
+                context Person inv LocalReal: let x = self.r in x + x = x * 2.0
+                context Person inv UnsafeReal: self.r + self.other >= 0.0
+                """);
+        Files.writeString(soil, """
+                !new Person('positive')
+                !new Person('zero')
+                !new Person('negative')
+                !new Person('missing')
+                !set positive.n := 5
+                !set positive.d := 2
+                !set positive.r := 1.0
+                !set positive.other := 9007199254740992.0
+                !set zero.n := 2
+                !set zero.d := 0
+                !set zero.r := 9007199254740992.0
+                !set zero.other := 1.0
+                !set negative.n := -7
+                !set negative.d := 3
+                !set negative.r := 0.5
+                !set negative.other := 0.5
+                !set missing.d := 2
+                !set missing.r := 2.0
+                !set missing.other := 2.0
+                """);
+        var loaded = UseSoilInput.load(use, soil);
+        assertTrue(loaded.isSuccess(), () -> loaded.diagnostics().toString());
+        var input = loaded.value();
+        var oracle = UseEvaluationAdapter.evaluate(use, soil);
+        int admitted = 0;
+        for (var invariant : input.invariants()) {
+            var compiled = ModelInputCompiler.compile(input, invariant.name(), CypherAst.Dialect.CYPHER_5,
+                    input.preparedGraph());
+            if (invariant.name().equals("UnsafeReal")) {
+                assertTrue(compiled.isFailure());
+                assertEquals("R-REAL-EXACT-UNSUPPORTED", compiled.primaryDiagnostic().code());
+                continue;
+            }
+            assertTrue(compiled.isSuccess(), () -> invariant.name() + ": " + compiled.diagnostics());
+            var result = compiled.value();
+            CypherAstWellFormednessValidator.validate(result.cypherAst());
+            Neo4jCypherParserGate.assertParses(result.serializedCypher().cypherText());
+            Set<String> expected = switch (invariant.name()) {
+                case "DirectDiv", "DirectMod" -> Set.of("zero", "negative", "missing");
+                case "GuardedDiv", "GuardedMod" -> Set.of("negative", "missing");
+                default -> Set.of();
+            };
+            assertEquals(expected, oracle.violationsFor(invariant.name()), invariant.name());
+            assertEquals(expected, Set.copyOf(CoreOracle.violationsOclEq(
+                    result.sourceInvariant().oclText(), input.schema(), input.snapshot())), invariant.name());
+            assertEquals(expected, Set.copyOf(QInterpreter.violations(input.schema(),
+                    result.graph().graph(), result.core(), result.query())), invariant.name());
+            admitted++;
+        }
+        assertEquals(14, admitted);
     }
 
     private static Path example(String directory, String fileName) {

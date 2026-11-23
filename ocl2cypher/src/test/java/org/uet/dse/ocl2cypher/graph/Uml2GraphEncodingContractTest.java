@@ -17,7 +17,7 @@ import org.uet.dse.ocl2cypher.source.model.UmlClass;
 class Uml2GraphEncodingContractTest {
 
     @Test
-    void canonicalBuilderProducesAClosedV74ContractArtifact() {
+    void canonicalBuilderProducesAClosedV75ContractArtifact() {
         SchemaModel schema = schema("contract");
         Snapshot snapshot = Snapshot.builder()
                 .object("alice", "Person")
@@ -28,16 +28,82 @@ class Uml2GraphEncodingContractTest {
 
         var built = GraphBuilder.build(schema, snapshot);
         assertTrue(built.isSuccess(), () -> built.diagnostics().toString());
-        var checked = Uml2GraphEncodingContract.validate(built.value().graph());
+        var checked = GraphEncodingValidator.validate(built.value().graph());
 
         assertTrue(checked.isSuccess(), () -> checked.diagnostics().toString());
         assertEquals(Uml2GraphEncodingContract.PROFILE, GraphModel.ENCODING_PROFILE);
         assertEquals(Uml2GraphEncodingContract.VERSION, GraphModel.ENCODING_VERSION);
         assertEquals(2, checked.value().objectCount());
         assertEquals(1, checked.value().slotCount());
+        assertTrue(ValidRepChecker.check(schema, snapshot, built.value().graph()).isSuccess());
+        assertEquals("Person", GraphObservation.directType(built.value().graph(), "alice"));
+        var mapping = MetamodelMapping.canonical();
+        assertEquals("InstanceOf", mapping.relationship(
+                MetamodelMapping.RelationshipKind.OBJECT_TYPING).physicalType());
+        assertEquals("InstanceOf", mapping.relationship(
+                MetamodelMapping.RelationshipKind.SLOT_TYPING).physicalType());
         assertEquals(2, built.value().graph().relationships().stream()
-                .filter(edge -> GraphModel.OBJECT_INSTANCE_OF.equals(edge.physicalType()))
+                .filter(edge -> GraphModel.INSTANCE_OF.equals(edge.physicalType()))
+                .filter(edge -> built.value().graph().node(edge.sourceKey()).labels()
+                        .contains(Uml2GraphEncodingContract.Label.OBJECT))
                 .count(), "one direct typing edge per object");
+        assertEquals(1, built.value().graph().relationships().stream()
+                .filter(edge -> GraphModel.INSTANCE_OF.equals(edge.physicalType()))
+                .filter(edge -> built.value().graph().node(edge.sourceKey()).labels()
+                        .contains(Uml2GraphEncodingContract.Label.ATTRIBUTE_VALUE))
+                .count(), "one typing edge per stored slot");
+    }
+
+    @Test
+    void sharedTypingTypeRejectsCrossedEndpointLabelsAndWrongKeyKinds() {
+        GraphModel original = GraphBuilder.build(schema("typing"), Snapshot.builder()
+                .object("alice", "Person")
+                .attribute("alice", "name", new OclValue.StringValue("Alice"))
+                .build()).value().graph();
+        var edges = original.relationships().stream()
+                .filter(edge -> GraphModel.INSTANCE_OF.equals(edge.physicalType())).toList();
+        assertEquals(2, edges.size());
+        for (var edge : edges) {
+            var other = edges.stream().filter(candidate -> candidate != edge).findFirst().orElseThrow();
+            for (boolean crossEndpoints : List.of(true, false)) {
+                GraphModel corrupted = copy(original);
+                corrupted.relationships().remove(edge);
+                String key = edge.stableKey();
+                // Use the other role's well-formed key, while keeping this edge's endpoints.
+                if (!crossEndpoints) {
+                    key = GraphKey.decode(other.stableKey()).kind() == GraphKey.Kind.OBJECT_TYPING
+                            ? GraphKey.of("typing", GraphKey.Kind.OBJECT_TYPING, "wrong")
+                            : GraphKey.of("typing", GraphKey.Kind.SLOT_TYPING, "wrong", "key");
+                }
+                corrupted.addRelationship(new GraphModel.Relationship(key,
+                        edge.modelKey(), edge.projection(), edge.physicalType(), edge.sourceKey(),
+                        crossEndpoints ? other.targetKey() : edge.targetKey(), edge.properties()));
+                var checked = GraphEncodingValidator.validate(corrupted);
+                assertTrue(checked.isFailure(), "different typing roles must not be interchangeable");
+                assertEquals(crossEndpoints
+                                ? (original.node(edge.sourceKey()).labels().contains("Object")
+                                        ? "G_OBJECT_TYPING" : "G_SLOT_CONTRACT")
+                                : "G_RELATIONSHIP_CONTRACT",
+                        checked.primaryDiagnostic().code());
+            }
+        }
+    }
+
+    @Test
+    void rejectsPreviousEncodingVersion() {
+        GraphModel original = GraphBuilder.build(schema("old"), Snapshot.builder().build())
+                .value().graph();
+        GraphModel old = new GraphModel("old");
+        for (var node : original.nodes()) {
+            var properties = new java.util.LinkedHashMap<>(node.properties());
+            if (node.labels().contains("Model")) properties.put("encodingVersion", "7.4");
+            old.addNode(new GraphModel.Node(node.stableKey(), node.modelKey(), node.projection(),
+                    node.observationRole(), node.labels(), properties));
+        }
+        original.relationships().forEach(old::addRelationship);
+        var checked = GraphEncodingValidator.validate(old);
+        assertTrue(checked.isFailure());
+        assertEquals("G_PROFILE_VERSION", checked.primaryDiagnostic().code());
     }
 
     @Test
@@ -51,12 +117,12 @@ class Uml2GraphEncodingContractTest {
         corrupted.addRelationship(new GraphModel.Relationship(
                 GraphKey.of("typing", GraphKey.Kind.OBJECT_TYPING, "ghost"),
                 "typing", GraphModel.Projection.TYPING,
-                GraphModel.OBJECT_INSTANCE_OF,
+                GraphModel.INSTANCE_OF,
                 GraphKey.object("typing", "alice"),
                 GraphKey.clazz("typing", "Person"),
                 Map.of(Uml2GraphEncodingContract.Property.MODEL_KEY, "typing")));
 
-        var checked = Uml2GraphEncodingContract.validate(corrupted);
+        var checked = GraphEncodingValidator.validate(corrupted);
         assertTrue(checked.isFailure());
         assertEquals("G_OBJECT_TYPING", checked.primaryDiagnostic().code());
     }
@@ -73,7 +139,7 @@ class Uml2GraphEncodingContractTest {
                         Uml2GraphEncodingContract.Property.ENCODING_VERSION,
                         Uml2GraphEncodingContract.VERSION)));
 
-        var checked = Uml2GraphEncodingContract.validate(graph);
+        var checked = GraphEncodingValidator.validate(graph);
         assertTrue(checked.isFailure());
         assertEquals("G_KEY_CONTRACT", checked.primaryDiagnostic().code());
     }

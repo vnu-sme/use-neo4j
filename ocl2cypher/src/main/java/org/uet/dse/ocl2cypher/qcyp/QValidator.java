@@ -30,19 +30,10 @@ public final class QValidator {
         if (query.expressionBody() != null) {
             expression(query.expressionBody(), "expression", context);
         }
-        if (query.planBody() != null) {
-            plan(query.planBody(), "plan", context);
-        }
         return List.copyOf(errors);
     }
 
     private static void validateRoot(QQuery query, Context context) {
-        boolean hasExpression = query.expressionBody() != null;
-        boolean hasPlan = query.planBody() != null;
-        if (hasExpression == hasPlan) {
-            context.error("body", "exactly one body is required");
-        }
-
         String classKey = query.contextClassKey();
         CoreDeclaration self = query.selfVariable();
         if ((classKey == null) != (self == null)) {
@@ -61,51 +52,11 @@ public final class QValidator {
             context.active.put(self, Boolean.TRUE);
         }
 
-        if (query.mode() == null) {
-            context.error("mode", "missing query mode");
-            return;
+        if (classKey == null || self == null) {
+            context.error("context", "invariant query requires context class and self");
         }
-        if (query.resultShape() == null) {
-            context.error("resultShape", "missing result shape");
-        }
-        if (query.mode() == QQuery.QueryMode.VIOLATIONS) {
-            if (!hasExpression || hasPlan) {
-                context.error("body", "VIOLATIONS requires expression body");
-            }
-            if (query.resultShape() != QQuery.QResultShape.IDS || !query.identityProjection()) {
-                context.error("resultShape", "VIOLATIONS requires identity IDS projection");
-            }
-            if (classKey == null || self == null) {
-                context.error("context", "VIOLATIONS requires context class and self");
-            }
-            if (query.resultType() != null) {
-                context.error("resultType", "VIOLATIONS has no public value result type");
-            }
-            if (hasExpression && !OclType.BOOLEAN.equals(query.expressionBody().type)) {
-                context.error("expression.type", "VIOLATIONS body must be Boolean");
-            }
-        } else {
-            if (query.identityProjection()) {
-                context.error("identityProjection", "VALUE must not project violation identities");
-            }
-            if (query.resultType() == null) {
-                context.error("resultType", "VALUE requires result type");
-            } else {
-                checkType(query.resultType(), "resultType", context);
-                OclType bodyType = hasExpression ? query.expressionBody().type
-                        : (hasPlan ? query.planBody().type : null);
-                if (!query.resultType().equals(bodyType)) {
-                    context.error("resultType", "does not match body type");
-                }
-                QQuery.QResultShape expected = switch (query.resultType().kind()) {
-                    case SET -> QQuery.QResultShape.SET;
-                    case BAG -> QQuery.QResultShape.BAG;
-                    default -> QQuery.QResultShape.SCALAR;
-                };
-                if (query.resultShape() != expected) {
-                    context.error("resultShape", "does not match result type");
-                }
-            }
+        if (!OclType.BOOLEAN.equals(query.expressionBody().type)) {
+            context.error("expression.type", "invariant query body must be Boolean");
         }
     }
 

@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.core;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -19,13 +21,22 @@ public final class CoreValidator {
     public record Error(String path, String message) {
     }
 
+    public static List<Error> validate(ExpressionChecks.CoreExpression expression) {
+        return validate(null, expression);
+    }
+
+    public static List<Error> validate(SchemaModel schema,
+                                       ExpressionChecks.CoreExpression expression) {
+        return validate(schema, ExpressionChecks.invariant(expression, schema));
+    }
+
     /** Validate every condition that does not require access to the source schema. */
-    public static List<Error> validate(CoreUnit unit) {
+    public static List<Error> validate(CoreInvariant unit) {
         return validate(null, unit);
     }
 
     /** Validate Core well-formedness, including UML resolution against {@code schema}. */
-    public static List<Error> validate(SchemaModel schema, CoreUnit unit) {
+    public static List<Error> validate(SchemaModel schema, CoreInvariant unit) {
         List<Error> errors = new ArrayList<>();
         if (unit == null) {
             errors.add(new Error("unit", "null"));
@@ -40,7 +51,7 @@ public final class CoreValidator {
         return List.copyOf(errors);
     }
 
-    private static void validateRoot(CoreUnit unit, Context context) {
+    private static void validateRoot(CoreInvariant unit, Context context) {
         CoreDeclaration self = unit.selfVariable();
         String classKey = unit.contextClassKey();
         if ((classKey == null) != (self == null)) {
@@ -63,7 +74,7 @@ public final class CoreValidator {
             }
             context.active.put(self, Boolean.TRUE);
         }
-        if (unit.isInvariant()) {
+        {
             if (classKey == null || self == null) {
                 context.error("context", "invariant requires context class and self");
             }
@@ -393,11 +404,6 @@ public final class CoreValidator {
         if (!node.source.type().isCollection()) {
             context.error(path + ".source.type", "iterator source must be a collection");
             return;
-        }
-        CoreExpr.CollectionKind expectedKind = node.source.type().kind() == OclType.Kind.SET
-                ? CoreExpr.CollectionKind.SET : CoreExpr.CollectionKind.BAG;
-        if (node.sourceKind != expectedKind) {
-            context.error(path + ".sourceKind", "does not match source collection kind");
         }
         if (!node.iterator.type().equals(node.source.type().elementType())) {
             context.error(path + ".iterator.type", "does not match source element type");

@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import org.uet.dse.ocl2cypher.cypher.Serializer;
+
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -61,6 +63,21 @@ class S1SerializerClosureTest {
         assertTrue(text.contains(" IS NULL"));
         assertTrue(text.contains(" IS NOT NULL"));
         Neo4jCypherParserGate.assertParses(text);
+    }
+
+    @Test
+    void relationshipDirectionPreservesLiteralAndIdentifierContents() {
+        for (RelDirection direction : RelDirection.values()) {
+            RelPattern relationship = new RelPattern("edge]-name-[", "Type]-name-[", direction,
+                    List.of(new PropertyMapEntry("marker", new StringLiteral("x]-y -[ z"))));
+            String text = Serializer.CypherText.rel(relationship);
+            assertTrue(text.contains("'x]-y -[ z'"), text);
+            assertTrue(text.contains("`edge]-name-[`"), text);
+            assertTrue(text.contains("`Type]-name-[`"), text);
+            assertEquals(direction == RelDirection.INCOMING, text.startsWith("<-["));
+            assertEquals(direction == RelDirection.OUTGOING, text.endsWith("]->"));
+            Neo4jCypherParserGate.assertParses("CYPHER 5\nMATCH (a)" + text + "(b) RETURN a\n");
+        }
     }
 
     @Test

@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -123,13 +125,11 @@ class R2ScopeRefinementTest {
     }
 
     private static QQuery valueQuery(QNode.QExpr expression) {
-        return new QQuery(expression, null, QQuery.QResultShape.SCALAR,
-                QQuery.QueryMode.VALUE, expression.type, null, null, false);
+        return ExpressionChecks.invariant(expression, null, null);
     }
 
     private static QQuery planQuery(QNode.QPlan plan) {
-        return new QQuery(null, plan, QQuery.QResultShape.SET,
-                QQuery.QueryMode.VALUE, plan.type, null, null, false);
+        return ExpressionChecks.invariant(new QNode.QExpr.Materialize(plan.span, plan), null, null);
     }
 
     private static CoreDeclaration declaration(int id, String name, OclType type) {

@@ -1,5 +1,9 @@
 package org.uet.dse.ocl2cypher.qcyp;
 
+import org.uet.dse.ocl2cypher.graph.GraphTestObserver;
+
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.util.*;
 import org.uet.dse.ocl2cypher.core.CoreDeclaration;
 import org.uet.dse.ocl2cypher.core.CoreInterpreter;
@@ -14,7 +18,7 @@ import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 
 /**
  * Q_CYP oracle evaluating over the concrete {@link GraphModel G} — strictly
- * through the observer interface ({@link GraphObservation}), never against the
+ * through {@link GraphObservation} and {@link GraphTestObserver}, never against the
  * source snapshot directly. This is what makes the differential
  * {@code evalCore(i) ~ evalQ(T(i),G)} a genuine check of the translation,
  * {@code F_G} and the observer contract at once: if the graph builder loses a
@@ -78,7 +82,7 @@ public final class QInterpreter {
             if (recv instanceof OclValue.BottomValue) {
                 return new OclValue.BottomValue(ar.type);
             }
-            return GraphObservation.attribute(g, sm,
+            return GraphTestObserver.attribute(g, sm,
                     ((OclValue.ObjectValue) recv).stableId(), ar.ownerClassKey,
                     ar.attributeName);
         }
@@ -96,10 +100,10 @@ public final class QInterpreter {
                 qualifierValues.add(qv);
             }
             List<String> targets = nav.associationClass
-                    ? GraphObservation.associationClassObjects(g, sm,
+                    ? GraphTestObserver.associationClassObjects(g, sm,
                             ((OclValue.ObjectValue) recv).stableId(), nav.associationKey,
                             qualifierValues)
-                    : GraphObservation.linkTargets(g, sm,
+                    : GraphTestObserver.linkTargets(g, sm,
                             ((OclValue.ObjectValue) recv).stableId(), nav.roleName,
                             nav.reverse, qualifierValues);
             if (targets.size() != 1) {
@@ -120,7 +124,7 @@ public final class QInterpreter {
             return tt.testKind == org.uet.dse.ocl2cypher.core.CoreExpr.TypeTestKind.EXACT_TYPE
                     ? (GraphObservation.directType(g, oid).equals(tt.targetClassKey)
                             ? Boolean3.TRUE : Boolean3.FALSE)
-                    : (GraphObservation.conformsTo(g, sm, oid, tt.targetClassKey)
+                    : (GraphTestObserver.conformsTo(g, sm, oid, tt.targetClassKey)
                             ? Boolean3.TRUE : Boolean3.FALSE);
         }
         if (e instanceof QNode.QExpr.TypeCast tc) {
@@ -129,7 +133,7 @@ public final class QInterpreter {
                 return new OclValue.BottomValue(tc.type);
             }
             String oid = ((OclValue.ObjectValue) src).stableId();
-            if (!GraphObservation.conformsTo(g, sm, oid, tc.targetClassKey)) {
+            if (!GraphTestObserver.conformsTo(g, sm, oid, tc.targetClassKey)) {
                 return new OclValue.BottomValue(tc.type);
             }
             return new OclValue.ObjectValue(tc.type, oid);
@@ -212,7 +216,7 @@ public final class QInterpreter {
                                           QNode.QPlan p) {
         if (p instanceof QNode.QPlan.ScanClass scan) {
             List<OclValue> r = new ArrayList<>();
-            for (String oid : GraphObservation.objectsOfClass(g, sm, scan.classKey)) {
+            for (String oid : GraphTestObserver.objectsOfClass(g, sm, scan.classKey)) {
                 r.add(new OclValue.ObjectValue(OclType.clazz(scan.classKey), oid));
             }
             return r;
@@ -232,10 +236,10 @@ public final class QInterpreter {
             }
             List<OclValue> r = new ArrayList<>();
             List<String> targets = nav.associationClass
-                    ? GraphObservation.associationClassObjects(g, sm,
+                    ? GraphTestObserver.associationClassObjects(g, sm,
                             ((OclValue.ObjectValue) src).stableId(), nav.associationKey,
                             qualifierValues)
-                    : GraphObservation.linkTargets(g, sm,
+                    : GraphTestObserver.linkTargets(g, sm,
                             ((OclValue.ObjectValue) src).stableId(), nav.roleName,
                             nav.reverse, qualifierValues);
             for (String tid : targets) {
@@ -312,36 +316,20 @@ public final class QInterpreter {
     }
 
     /**
-     * Evaluate a complete VALUE query, including the plan-to-collection boundary.
+     * Evaluate a test-only subexpression probe through the invariant pipeline.
      * A {@code null} occurrence stream is the semantic whole-collection bottom;
      * it is never converted to an empty Set/Bag.
      */
-    public static OclValue value(SchemaModel sm, GraphModel g,
+    public static OclValue value(SchemaModel sm, GraphModel graph,
                                  QQuery query, CoreInterpreter.Env env) {
-        if (query.mode() != QQuery.QueryMode.VALUE) {
-            throw new IllegalArgumentException("VALUE evaluation requires Core QUERY_VALUE and Q VALUE");
-        }
-        if (query.expressionBody() != null) {
-            return evalExpr(sm, g, env, query.expressionBody());
-        }
-        List<OclValue> occurrences = evalPlan(sm, g, env, query.planBody());
-        if (occurrences == null) {
-            return new OclValue.BottomValue(query.resultType());
-        }
-        return query.resultType().kind() == OclType.Kind.SET
-                ? new OclValue.SetValue(query.resultType(), occurrences)
-                : new OclValue.BagValue(query.resultType(), occurrences);
+        return evalExpr(sm, graph, env, ExpressionChecks.expression(query));
     }
 
     /** Invariant violations computed over G: exactly the objects whose body value is not T. */
     public static List<String> violations(SchemaModel sm, GraphModel g, CoreInvariant unit,
                                           QQuery query) {
-        if (query.mode() != QQuery.QueryMode.VIOLATIONS) {
-            throw new IllegalArgumentException(
-                    "violation evaluation requires Core invariant and Q VIOLATIONS");
-        }
         List<String> r = new ArrayList<>();
-        for (String oid : GraphObservation.objectsOfClass(g, sm, unit.contextClassKey())) {
+        for (String oid : GraphTestObserver.objectsOfClass(g, sm, unit.contextClassKey())) {
             CoreInterpreter.Env env = new CoreInterpreter.Env();
             env.bind(unit.selfVariable(),
                     new OclValue.ObjectValue(OclType.clazz(unit.contextClassKey()), oid));

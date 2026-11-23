@@ -13,17 +13,12 @@ import org.uet.dse.ocl2cypher.diagnostics.Result;
 import org.uet.dse.ocl2cypher.diagnostics.Stage;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
 import org.uet.dse.ocl2cypher.graph.GraphKey;
-import org.uet.dse.ocl2cypher.graph.GraphFingerprint;
-import org.uet.dse.ocl2cypher.graph.Uml2GraphEncodingContract;
-import org.uet.dse.ocl2cypher.runtime.OclValue;
 
 /**
  * Execution adapter: bind {@code π = π_public ⊎ π_gen}, run the read-only
- * Cypher text, and decode the tagged result. The driver is a backend — it
- * never decides OCL semantics. On failure the adapter reports an
- * {@code EXECUTION} diagnostic, never a bottom value; callers distinguish
- * "no rows but violation-set empty" from "whole-collection bottom" solely by
- * the tagged __oclBottom flag, not by row count.
+ * serialized Cypher text, and return violation IDs. On failure the adapter
+ * reports an {@code EXECUTION} diagnostic. Compilation and AST serialization
+ * are completed by the caller before entering this adapter.
  *
  * <p>The reference test graph is materialized deterministically by writing
  * {@code GraphModel G} into Neo4j via the same bolt session that the query
@@ -86,13 +81,13 @@ public final class Neo4jExecutionAdapter {
         }
     }
 
-    public record ExecutionRequest(CypherAst.GeneratedArtifact artifact,
+    public record ExecutionRequest(Serializer.Serialized serialized,
                                   GraphModel graph,
                                   String uri, String database, String user, String password,
                                   Map<String, Object> extraParameters) {
 
         public ExecutionRequest {
-            Objects.requireNonNull(artifact, "generated artifact");
+            Objects.requireNonNull(serialized, "serialized Cypher");
             Objects.requireNonNull(graph, "graph");
             Objects.requireNonNull(uri, "Neo4j URI");
             Objects.requireNonNull(user, "Neo4j user");
@@ -101,15 +96,13 @@ public final class Neo4jExecutionAdapter {
             database = normalizedDatabase(database);
         }
 
-        public static ExecutionRequest of(CypherAst.GeneratedArtifact artifact, GraphModel graph) {
-            return new ExecutionRequest(artifact, graph,
+        public static ExecutionRequest of(Serializer.Serialized serialized, GraphModel graph) {
+            return new ExecutionRequest(serialized, graph,
                     DEFAULT_URI, DEFAULT_DATABASE, DEFAULT_USER, DEFAULT_PASSWORD, Map.of());
         }
     }
 
-    public record ExecutionResult(List<String> violationIds,
-                                  OclValue value,
-                                  CypherAst.GeneratedArtifact artifact) {
+    public record ExecutionResult(List<String> violationIds) {
     }
 
     /** Probe both server connectivity and the selected database. */
@@ -126,26 +119,29 @@ public final class Neo4jExecutionAdapter {
         }
     }
 
+    /** Execute the supplied text and parameter declarations without an AST dependency. */
     public static Result<ExecutionResult> execute(Session session,
-                                                  CypherAst.GeneratedArtifact artifact,
+                                                  Serializer.Serialized serialized,
                                                   Map<String, Object> extraParams,
                                                   GraphModel graph) {
         try {
+            if (serialized.contract().shape() != CypherAst.ResultShape.IDS) {
+                return Result.failure(Stage.EXECUTION, "UNSUPPORTED_RESULT_SHAPE",
+                        "only invariant violation-ID queries are supported");
+            }
             if (graph != null) {
-                requireCanonicalGraph(graph);
                 requireCompatibleEncoding(session, graph);
             }
-            Serializer.Serialized s = Serializer.serialize(artifact);
-            Map<String, Object> params = Neo4jValueCodec.buildParamMap(s.parameters(), extraParams, graph);
-            var rec = session.executeRead(tx -> tx.run(s.cypherText(), params).list());
-            return Result.success(Neo4jValueCodec.decodeRecords(rec, s.contract(), artifact));
+            Map<String, Object> params = Neo4jValueCodec.buildParamMap(serialized, extraParams, graph);
+            var rec = session.executeRead(tx -> tx.run(serialized.cypherText(), params).list());
+            return Result.success(Neo4jValueCodec.decodeRecords(rec, serialized.contract()));
         } catch (RuntimeException e) {
             return Result.failure(Stage.EXECUTION, "EXECUTION_FAILED",
                     "Cypher execution failed: " + e.getMessage());
         }
     }
 
-    /** Materialize {@code G} on a wiped database, then run the query. */
+    /** Materialize the managed model namespace, then run the query. */
     public static Result<ExecutionResult> executeWithMaterializedGraph(ExecutionRequest req) {
         String lockKey = req.uri() + "\u0000" + String.valueOf(req.database())
                 + "\u0000" + req.graph().modelKey();
@@ -195,7 +191,7 @@ public final class Neo4jExecutionAdapter {
     private static Result<ExecutionResult> executeGraphMaterialized(Session session,
                                                                      ExecutionRequest req) {
         materializeGraph(session, req.graph());
-        return execute(session, req.artifact(), req.extraParameters(), req.graph());
+        return execute(session, req.serialized(), req.extraParameters(), req.graph());
     }
 
     /**
@@ -206,7 +202,6 @@ public final class Neo4jExecutionAdapter {
      * the schema phase back as well.
      */
     public static boolean materializeGraph(Session session, GraphModel g) {
-        requireCanonicalGraph(g);
         return session.executeWrite(tx -> {
             // Refuse a namespace containing foreign nodes, then replace only our nodes.
             String fingerprint = GraphFingerprint.sha256(g);
@@ -259,14 +254,7 @@ public final class Neo4jExecutionAdapter {
         });
     }
 
-    private static void requireCanonicalGraph(GraphModel graph) {
-        Result<Uml2GraphEncodingContract.Witness> contract =
-                Uml2GraphEncodingContract.validate(graph);
-        if (contract.isFailure()) {
-            throw new IllegalArgumentException(contract.primaryDiagnostic().code()
-                    + ": " + contract.primaryDiagnostic().message());
-        }
-    }
+
 
     private static void materializeNodes(TransactionContext tx, GraphModel graph,
                                          MaterializationPhase phase) {
@@ -468,8 +456,8 @@ public final class Neo4jExecutionAdapter {
         return "`" + name.replace("`", "``") + "`";
     }
 
-    public static Map<String, Object> buildParamMap(CypherAst.GeneratedArtifact artifact,
+    public static Map<String, Object> buildParamMap(Serializer.Serialized serialized,
             Map<String, Object> parameters, GraphModel graph) {
-        return Neo4jValueCodec.buildParamMap(artifact, parameters, graph);
+        return Neo4jValueCodec.buildParamMap(serialized, parameters, graph);
     }
 }

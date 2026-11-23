@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.graph;
 
+import org.uet.dse.ocl2cypher.execution.GraphFingerprint;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
@@ -53,9 +55,9 @@ class GraphRepresentationV74Test {
         assertEquals("1", declaration.properties().get("targetQualifierCount"));
         assertEquals("S", link.properties().get("sourceQualifier::0"));
         assertEquals("T", link.properties().get("targetQualifier::0"));
-        assertEquals(List.of("part1"), GraphObservation.linkTargets(graph, schema,
+        assertEquals(List.of("part1"), GraphTestObserver.linkTargets(graph, schema,
                 "container1", "parts", false, List.of(targetValue)));
-        assertEquals(List.of("container1"), GraphObservation.linkTargets(graph, schema,
+        assertEquals(List.of("container1"), GraphTestObserver.linkTargets(graph, schema,
                 "part1", "container", true, List.of(sourceValue)));
     }
 

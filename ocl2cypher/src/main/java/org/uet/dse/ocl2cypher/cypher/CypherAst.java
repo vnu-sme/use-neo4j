@@ -1,6 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
 import java.util.List;
+import java.util.Comparator;
 import java.util.Objects;
 import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 
@@ -51,7 +52,8 @@ public final class CypherAst {
             Objects.requireNonNull(dialect, "dialect");
             Objects.requireNonNull(query, "query");
             Objects.requireNonNull(contract, "result contract");
-            parameters = List.copyOf(parameters);
+            parameters = List.copyOf(parameters).stream()
+                    .sorted(Comparator.comparing(QueryParameter::name)).toList();
         }
     }
 

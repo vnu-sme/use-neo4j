@@ -1,12 +1,14 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import org.uet.dse.ocl2cypher.support.CapabilityEvidence;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.api.ValueQueryRequest;
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
 import org.uet.dse.ocl2cypher.core.CoreInterpreter;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.runtime.Boolean3;
@@ -45,11 +47,11 @@ public final class N4SemanticPreservationCorpus {
 
         int evaluations = 0;
         for (String expression : expressions) {
-            var frontend = FrontendCompiler.compileValueQuery(
-                    ValueQueryRequest.contextual(expression, "Person"), schema);
+            var frontend = ExpressionChecks.parse(
+                    Request.contextual(expression, "Person"), schema);
             require(frontend.isSuccess(), expression + " frontend: " + frontend.diagnostics());
             OmgAs.ExpressionInOcl source = frontend.value();
-            var lowered = CoreLowering.lowerValueQuery(schema, source);
+            var lowered = ExpressionChecks.lower(schema, source);
             require(lowered.isSuccess(), expression + " lowering: " + lowered.diagnostics());
 
             for (String identity : List.of("p1", "p2")) {
@@ -122,8 +124,8 @@ public final class N4SemanticPreservationCorpus {
 
     private static OclValue evaluateSource(SchemaModel schema, Snapshot snapshot,
                                            String expression, String identity) {
-        var frontend = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextual(expression, "Person"), schema);
+        var frontend = ExpressionChecks.parse(
+                Request.contextual(expression, "Person"), schema);
         require(frontend.isSuccess(), expression + " frontend: " + frontend.diagnostics());
         ElaboratedSourceInterpreter.Env environment = new ElaboratedSourceInterpreter.Env();
         environment.bind(frontend.value().contextVariable,

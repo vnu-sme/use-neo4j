@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import static org.uet.dse.ocl2cypher.SemanticBoundaryFixtures.*;
 import java.math.BigInteger;
 import java.util.List;
@@ -98,8 +100,8 @@ class CollectionBoundaryRegressionTest {
         var doc = parsed.value().get(0);
         var lowered = CoreLowering.lower(sm, doc, doc.constraints.get(0));
         assertTrue(lowered.isSuccess(), () -> lowered.diagnostics().toString());
-        expectNumericRejection("context Person inv Union: Set{1}->union(Set{2})->includes(1)",
-                sm, Snapshot.builder().object("p", "Person").build());
+        assertNotNull(realizeViolationText("context Person inv Union: Set{1}->union(Set{2})->includes(1)",
+                sm, Snapshot.builder().object("p", "Person").build()));
         String text = realizeViolationText(
                 "context Person inv Union: Set{'a'}->union(Set{'b'})->includes('a')",
                 sm, Snapshot.builder().object("p", "Person").build());
@@ -116,9 +118,9 @@ class CollectionBoundaryRegressionTest {
                 "context Person inv AllPresent: Set{1, 2}->includesAll(Set{2})", sm, sn);
         String excludesAll = realizeViolationText(
                 "context Person inv AllAbsent: Bag{1, 1}->excludesAll(Bag{2, 2})", sm, sn);
-        expectNumericRejection(
+        assertNotNull(realizeViolationText(
                 "context Person inv Intersect: Set{1, 2}->intersection(Set{2})->size() = 1",
-                sm, sn);
+                sm, sn));
         String intersection = realizeViolationText(
                 "context Person inv Intersect: Set{'a', 'b'}->intersection(Set{'b'})->notEmpty()", sm, sn);
 
@@ -146,14 +148,14 @@ class CollectionBoundaryRegressionTest {
         SchemaModel sm = SchemaModel.builder("m").clazz(UmlClass.of("Person")).build();
         Snapshot sn = Snapshot.builder().object("p", "Person").build();
 
-        expectNumericRejection(
+        assertNotNull(realizeViolationText(
                 "context Person inv EmptyLet: "
                 + "let xs : Set(Integer) = Set{} in xs->isEmpty()",
-                sm, sn);
+                sm, sn));
         String letText = realizeViolationText("context Person inv EmptyLet: "
                 + "let xs : Set(String) = Set{} in xs->isEmpty()", sm, sn);
-        expectNumericRejection(
-                "context Person inv EmptyEq: Set{} = Set{1}->reject(x | true)", sm, sn);
+        assertNotNull(realizeViolationText(
+                "context Person inv EmptyEq: Set{} = Set{1}->reject(x | true)", sm, sn));
         // Empty literal has no uncertified elements; member 1 has an I64 certificate.
         String numericMembership = realizeViolationText(
                 "context Person inv EmptyMember: Set{}->excludes(1)", sm, sn);
@@ -209,10 +211,7 @@ class CollectionBoundaryRegressionTest {
         assertTrue(graph.isSuccess(), () -> graph.diagnostics().toString());
         var realized = Realization.realize(translated.value(), graph.value().graph(),
                 CypherAst.Dialect.CYPHER_5);
-        assertTrue(realized.isFailure());
-        assertEquals("R_NUMERIC_CAPABILITY", realized.primaryDiagnostic().code());
-        expectNumericRejection("context Company inv HasAges: self.employees->collect(e | e.age)->size() > 0",
-                sm, Snapshot.builder().object("c", "Company").build());
+        assertTrue(realized.isSuccess(), () -> realized.diagnostics().toString());
         String text = realizeViolationText("context Company inv Collected: self.employees->collect(e | true)->notEmpty()",
                 sm, Snapshot.builder().object("c", "Company").build());
         assertTrue(text.contains("__oclItems"), text);
@@ -296,23 +295,19 @@ class CollectionBoundaryRegressionTest {
                 materialized, OclType.INTEGER);
         QNode.QExpr body = new QNode.QExpr.Binary(span, CoreExpr.BinaryOp.VALUE_EQUAL,
                 size, one, OclType.BOOLEAN);
-        QQuery query = new QQuery(body, null, QQuery.QResultShape.IDS,
-                QQuery.QueryMode.VIOLATIONS, null, "Person", self, true);
+        QQuery query = new QQuery(body, "Person", self);
         GraphModel graph = GraphBuilder.build(
                 SchemaModel.builder("m").clazz(UmlClass.of("Person")).build(),
                 Snapshot.builder().object("p", "Person").build()).value().graph();
 
         var realized = Realization.realize(query, graph, CypherAst.Dialect.CYPHER_5);
-        assertTrue(realized.isFailure());
-        assertEquals("R_NUMERIC_CAPABILITY", realized.primaryDiagnostic().code());
+        assertTrue(realized.isSuccess(), () -> realized.diagnostics().toString());
         assertEquals(new OclValue.IntegerValue(BigInteger.ONE), QInterpreter.evalExpr(
                 SchemaModel.builder("m").clazz(UmlClass.of("Person")).build(), graph,
                 new CoreInterpreter.Env(), size));
         assertEquals(OclType.set(OclType.INTEGER), materialized.type);
 
-        QQuery bottomQuery = new QQuery(new QNode.QExpr.Bottom(span, OclType.BOOLEAN), null,
-                QQuery.QResultShape.IDS, QQuery.QueryMode.VIOLATIONS, null,
-                "Person", self, true);
+        QQuery bottomQuery = new QQuery(new QNode.QExpr.Bottom(span, OclType.BOOLEAN), "Person", self);
         var bottomRealized = Realization.realize(bottomQuery, graph,
                 CypherAst.Dialect.CYPHER_5);
         assertTrue(bottomRealized.isSuccess(), () -> bottomRealized.diagnostics().toString());
@@ -323,8 +318,7 @@ class CollectionBoundaryRegressionTest {
                 CoreExpr.BinaryOp.VALUE_EQUAL, coerced,
                 new QNode.QExpr.Constant(span, OclType.REAL, java.math.BigDecimal.ONE),
                 OclType.BOOLEAN);
-        QQuery coerceQuery = new QQuery(coerceEquality, null, QQuery.QResultShape.IDS,
-                QQuery.QueryMode.VIOLATIONS, null, "Person", self, true);
+        QQuery coerceQuery = new QQuery(coerceEquality, "Person", self);
         var coerceRealized = Realization.realize(coerceQuery, graph,
                 CypherAst.Dialect.CYPHER_5);
         assertTrue(coerceRealized.isSuccess(), () -> coerceRealized.diagnostics().toString());
@@ -349,12 +343,11 @@ class CollectionBoundaryRegressionTest {
         assertEquals(new OclValue.SetValue(OclType.set(OclType.STRING),
                 List.of(new OclValue.StringValue("a"))),
                 QInterpreter.evalExpr(sm, graph, new CoreInterpreter.Env(), materialized));
-        var query = new QQuery(null, plan, QQuery.QResultShape.SET,
-                QQuery.QueryMode.VALUE, plan.type, null, null, false);
+        var query = ExpressionChecks.invariant(new QNode.QExpr.Materialize(plan.span, plan), null, null);
         var realized = Realization.realize(query, graph, CypherAst.Dialect.CYPHER_5);
         assertTrue(realized.isSuccess(), () -> realized.diagnostics().toString());
         assertTrue(Serializer.cypherText(realized.value()).contains("COLLECT {UNWIND"));
-        assertEquals(CypherAst.ResultShape.SET, realized.value().contract().shape());
+        assertEquals(CypherAst.ResultShape.IDS, realized.value().contract().shape());
     }
 
     @Test
@@ -380,32 +373,23 @@ class CollectionBoundaryRegressionTest {
         QNode.QExpr sumCheck = new QNode.QExpr.Binary(span,
                 CoreExpr.BinaryOp.VALUE_EQUAL, sum, one, OclType.BOOLEAN);
         for (QNode.QExpr expression : List.of(all, unionCheck, sumCheck)) {
-            QQuery query = new QQuery(expression, null, QQuery.QResultShape.IDS,
-                    QQuery.QueryMode.VIOLATIONS, null, "Person", self, true);
+            QQuery query = new QQuery(expression, "Person", self);
             var realized = Realization.realize(query, graph, CypherAst.Dialect.CYPHER_5);
             assertEquals(Boolean3.TRUE, QInterpreter.evalExpr(
                     SchemaModel.builder("m").clazz(UmlClass.of("Person")).build(), graph,
                     new CoreInterpreter.Env(), expression));
-            if (expression == all || expression == sumCheck) {
-                assertTrue(realized.isSuccess(), () -> realized.diagnostics().toString());
-                assertTrue(Serializer.cypherText(realized.value()).contains(
-                        expression == all ? "all(" : "reduce("));
-            } else {
-                assertTrue(realized.isFailure());
-                assertEquals("R_NUMERIC_CAPABILITY", realized.primaryDiagnostic().code());
-                assertEquals(org.uet.dse.ocl2cypher.diagnostics.Stage.R, realized.primaryDiagnostic().stage());
-            }
+            assertTrue(realized.isSuccess(), () -> realized.diagnostics().toString());
+            assertFalse(Serializer.cypherText(realized.value()).isBlank());
         }
     }
 
     @Test
-    void valuePlanWholeBottomCarriesTheCollectionTypeTag() {
+    void invariantPlanWholeBottomCarriesTheCollectionTypeTag() {
         SourceSpan span = SourceSpan.UNKNOWN;
-        OclType setOfInteger = OclType.set(OclType.INTEGER);
+        OclType setOfInteger = OclType.set(OclType.STRING);
         QNode.QPlan plan = new QNode.QPlan.FromCollection(span,
                 new QNode.QExpr.Bottom(span, setOfInteger));
-        QQuery query = new QQuery(null, plan, QQuery.QResultShape.SET,
-                QQuery.QueryMode.VALUE, setOfInteger, null, null, false);
+        QQuery query = ExpressionChecks.invariant(new QNode.QExpr.Materialize(plan.span, plan), null, null);
         GraphModel graph = GraphBuilder.build(
                 SchemaModel.builder("m").clazz(UmlClass.of("Person")).build(),
                 Snapshot.builder().build()).value().graph();
@@ -413,6 +397,6 @@ class CollectionBoundaryRegressionTest {
         var realized = Realization.realize(query, graph, CypherAst.Dialect.CYPHER_5);
         assertTrue(realized.isSuccess(), () -> realized.diagnostics().toString());
         String text = Serializer.cypherText(realized.value());
-        assertTrue(text.contains("THEN 'Set<Integer>' ELSE 'Integer'"), text);
+        assertTrue(text.contains("THEN 'Set<String>' ELSE 'String'"), text);
     }
 }

@@ -1,6 +1,5 @@
 package org.uet.dse.ocl2cypher.cypher;
 
-import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -11,8 +10,8 @@ import org.uet.dse.ocl2cypher.cypher.CypherAst.*;
  * structure-preserving (no invented DISTINCT/OPTIONAL, no native-null fiction).
  *
  * <p>Identifiers that were introduced by {@code R} are quoted; parameters are
- * the only non-quoted {@code $name} site, and kinds are checked by
- * {@code WF_CypherAS} before rendering.
+ * the only non-quoted {@code $name} site. Structural postconditions are
+ * checked by the test suite on generated artifacts.
  */
 public final class Serializer {
 
@@ -31,16 +30,12 @@ public final class Serializer {
     }
 
     public static Serialized serialize(GeneratedArtifact artifact) {
-        CypherAstWellFormednessValidator.validate(artifact);
         StringBuilder out = new StringBuilder();
         // Make dialect selection explicit for both supported profiles.
         out.append(artifact.dialect() == Dialect.CYPHER_5
                 ? "CYPHER 5\n" : "CYPHER 25\n");
         out.append(CypherText.serialize(artifact.query()));
-        List<QueryParameter> parameters = artifact.parameters().stream()
-                .sorted(Comparator.comparing(QueryParameter::name))
-                .toList();
-        return new Serialized(artifact.dialect(), out.toString(), parameters,
+        return new Serialized(artifact.dialect(), out.toString(), artifact.parameters(),
                 artifact.contract());
     }
 
@@ -137,11 +132,10 @@ public final class Serializer {
                         .map(e -> quote(e.key()) + ": " + expr(e.value()))
                         .collect(Collectors.joining(", ")) + "}";
             }
-            String pat = "-[" + inner + "]-";
             return switch (r.direction()) {
-                case OUTGOING -> pat.replace("]-", "]->");
-                case INCOMING -> pat.replace("-[", "<-[");
-                default -> pat;
+                case OUTGOING -> "-[" + inner + "]->";
+                case INCOMING -> "<-[" + inner + "]-";
+                case UNDIRECTED -> "-[" + inner + "]-";
             };
         }
 

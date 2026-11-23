@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import static org.uet.dse.ocl2cypher.graph.GraphObservation.isDefinedAttributeValue;
+
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.LinkedHashSet;
@@ -109,13 +111,14 @@ final class ExactBinary64Certificates {
         var left = certify(binary.left, variables);
         var right = certify(binary.right, variables);
         if (left.isEmpty() || right.isEmpty()) return Optional.empty();
-        if ((long) left.get().values().size() * right.get().values().size()
+        boolean correlated = sameValue(binary.left, binary.right);
+        if (!correlated && (long) left.get().values().size() * right.get().values().size()
                 > MAX_DOMAIN_VALUES) {
             return Optional.empty();
         }
         Set<ExactReal> values = new LinkedHashSet<>();
         for (ExactReal a : left.get().values()) {
-            for (ExactReal b : right.get().values()) {
+            for (ExactReal b : correlated ? Set.of(a) : right.get().values()) {
                 ExactReal result = switch (binary.operator) {
                     case NUMERIC_ADD -> a.add(b);
                     case NUMERIC_SUBTRACT -> a.subtract(b);
@@ -133,14 +136,28 @@ final class ExactBinary64Certificates {
         return certificate(expression.type, values);
     }
 
+    /** Equal reads in one immutable snapshot share a value at each occurrence. */
+    private static boolean sameValue(QNode.QExpr left, QNode.QExpr right) {
+        if (left == right) return true;
+        if (!left.type.equals(right.type)) return false;
+        if (left instanceof QNode.QExpr.Variable a && right instanceof QNode.QExpr.Variable b) {
+            return a.declaration == b.declaration;
+        }
+        if (left instanceof QNode.QExpr.ReadAttribute a && right instanceof QNode.QExpr.ReadAttribute b) {
+            return a.ownerClassKey.equals(b.ownerClassKey) && a.attributeName.equals(b.attributeName)
+                    && sameValue(a.source, b.source);
+        }
+        if (left instanceof QNode.QExpr.Coerce a && right instanceof QNode.QExpr.Coerce b) {
+            return a.kind == b.kind && a.sourceType.equals(b.sourceType) && sameValue(a.source, b.source);
+        }
+        return false;
+    }
+
     private Optional<Certificate> storedAttribute(QNode.QExpr.ReadAttribute attribute) {
         String attributeKey = attribute.ownerClassKey + "::" + attribute.attributeName;
         Set<ExactReal> values = new LinkedHashSet<>();
         for (GraphModel.Node node : graph.nodes()) {
-            if (!"ATTRIBUTE_VALUE".equals(node.observationRole())
-                    || !attributeKey.equals(node.properties().get("attributeKey"))
-                    || !GraphValueCodec.DEFINED.equals(
-                            node.properties().get(GraphValueCodec.VALUE_STATE))) {
+            if (!isDefinedAttributeValue(node, attributeKey)) {
                 continue;
             }
             String payload = node.properties().get(GraphValueCodec.PAYLOAD);

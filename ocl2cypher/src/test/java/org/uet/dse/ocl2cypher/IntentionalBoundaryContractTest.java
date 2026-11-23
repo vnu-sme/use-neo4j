@@ -1,12 +1,14 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.api.ValueQueryRequest;
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.diagnostics.Stage;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
@@ -59,8 +61,8 @@ class IntentionalBoundaryContractTest {
                 new RejectedSurface("enum-literal", "Color::red")
         );
         return cases.stream().map(c -> DynamicTest.dynamicTest(c.name(), () -> {
-            var result = FrontendCompiler.compileValueQuery(
-                    ValueQueryRequest.contextless(c.expression()), SCHEMA);
+            var result = ExpressionChecks.parse(
+                    Request.contextless(c.expression()), SCHEMA);
             assertTrue(result.isFailure(), "unsupported surface must not compile: " + c.expression());
             assertEquals(Stage.E_SM, result.primaryDiagnostic().stage());
             assertTrue(result.primaryDiagnostic().code().startsWith("E_"),
@@ -97,8 +99,8 @@ class IntentionalBoundaryContractTest {
         for (String expression : List.of(
                 "Set{Set{1}}", "Set{Bag{1}}",
                 "Bag{Set{1}}", "Bag{Bag{1}}")) {
-            var result = FrontendCompiler.compileValueQuery(
-                    ValueQueryRequest.contextless(expression), SCHEMA);
+            var result = ExpressionChecks.parse(
+                    Request.contextless(expression), SCHEMA);
             assertTrue(result.isFailure(),
                     "nested collections are outside the normative OCL_val type grammar: "
                             + expression);
@@ -110,8 +112,8 @@ class IntentionalBoundaryContractTest {
 
     @Test
     void wellTypedCollectionRangeIsPreservedInAsThenRejectedByNAdmission() {
-        var frontend = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextless("Set{1..5}"), SCHEMA);
+        var frontend = ExpressionChecks.parse(
+                Request.contextless("Set{1..5}"), SCHEMA);
         assertTrue(frontend.isSuccess(), () -> frontend.diagnostics().toString());
         assertTrue(frontend.value().bodyExpression
                 instanceof org.uet.dse.ocl2cypher.source.omg.OmgAs.CollectionLiteralExp);
@@ -123,7 +125,7 @@ class IntentionalBoundaryContractTest {
         assertTrue(literal.part.get(0)
                 instanceof org.uet.dse.ocl2cypher.source.omg.OmgAs.CollectionRange);
 
-        var core = CoreLowering.lowerValueQuery(SCHEMA, frontend.value());
+        var core = ExpressionChecks.lower(SCHEMA, frontend.value());
         assertTrue(core.isFailure(), "range outside OCL_val must not produce Core");
         assertEquals(Stage.N_SM, core.primaryDiagnostic().stage());
         assertEquals("N_UNSUPPORTED_COLLECTION_RANGE", core.primaryDiagnostic().code());
@@ -131,8 +133,8 @@ class IntentionalBoundaryContractTest {
 
     @Test
     void collectionRangeTypeErrorsRemainAtFrontend() {
-        var result = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextless("Set{'a'..'z'}"), SCHEMA);
+        var result = ExpressionChecks.parse(
+                Request.contextless("Set{'a'..'z'}"), SCHEMA);
         assertTrue(result.isFailure());
         assertEquals(Stage.E_SM, result.primaryDiagnostic().stage());
         assertEquals("E_TYPE", result.primaryDiagnostic().code());
@@ -140,18 +142,18 @@ class IntentionalBoundaryContractTest {
 
     @Test
     void malformedCollectionRangeRemainsAParseError() {
-        var result = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextless("Set{1..}"), SCHEMA);
+        var result = ExpressionChecks.parse(
+                Request.contextless("Set{1..}"), SCHEMA);
         assertTrue(result.isFailure());
         assertEquals(Stage.E_SM, result.primaryDiagnostic().stage());
         assertEquals("E_PARSE", result.primaryDiagnostic().code());
     }
 
     private static void assertNRejection(String expression, String expectedCode) {
-        var frontend = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextless(expression), SCHEMA);
+        var frontend = ExpressionChecks.parse(
+                Request.contextless(expression), SCHEMA);
         assertTrue(frontend.isSuccess(), () -> frontend.diagnostics().toString());
-        var core = CoreLowering.lowerValueQuery(SCHEMA, frontend.value());
+        var core = ExpressionChecks.lower(SCHEMA, frontend.value());
         assertTrue(core.isFailure(), "unsupported literal must not produce Core");
         assertEquals(Stage.N_SM, core.primaryDiagnostic().stage());
         assertEquals(expectedCode, core.primaryDiagnostic().code());

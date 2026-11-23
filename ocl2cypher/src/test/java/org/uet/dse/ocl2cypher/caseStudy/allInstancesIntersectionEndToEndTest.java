@@ -1,9 +1,11 @@
 package org.uet.dse.ocl2cypher.caseStudy;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.math.BigInteger;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.api.ValueQueryRequest;
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Neo4jCypherParserGate;
@@ -73,7 +75,7 @@ class allInstancesIntersectionEndToEndTest {
         assertTrue(low.isSuccess(), () -> "lowering: " + low.diagnostics());
         var gb = GraphBuilder.build(sm, sn);
         assertTrue(gb.isSuccess(), () -> "graph: " + gb.diagnostics());
-        var q = QCypTranslator.translate(low.value());
+        var q = ExpressionChecks.translate(low.value());
         assertTrue(q.isSuccess(), () -> "translate: " + q.diagnostics());
         var r = Realization.realize(q.value(), gb.value().graph(), CypherAst.Dialect.CYPHER_5);
         assertTrue(r.isSuccess(), () -> "realize: " + r.diagnostics());
@@ -84,14 +86,14 @@ class allInstancesIntersectionEndToEndTest {
 
     private static String realizeValueQuery(String expr, String contextClass,
                                             SchemaModel sm, Snapshot sn) {
-        var fe = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextual(expr, contextClass), sm);
+        var fe = ExpressionChecks.parse(
+                Request.contextual(expr, contextClass), sm);
         assertTrue(fe.isSuccess(), () -> "VALUE frontend: " + fe.diagnostics());
-        var low = CoreLowering.lowerValueQuery(sm, fe.value());
+        var low = ExpressionChecks.lower(sm, fe.value());
         assertTrue(low.isSuccess(), () -> "VALUE lowering: " + low.diagnostics());
         var gb = GraphBuilder.build(sm, sn);
         assertTrue(gb.isSuccess(), () -> "VALUE graph: " + gb.diagnostics());
-        var q = QCypTranslator.translate(low.value());
+        var q = ExpressionChecks.translate(low.value());
         assertTrue(q.isSuccess(), () -> "VALUE translate: " + q.diagnostics());
         var r = Realization.realize(q.value(), gb.value().graph(), CypherAst.Dialect.CYPHER_5);
         assertTrue(r.isSuccess(), () -> "VALUE realize: " + r.diagnostics());

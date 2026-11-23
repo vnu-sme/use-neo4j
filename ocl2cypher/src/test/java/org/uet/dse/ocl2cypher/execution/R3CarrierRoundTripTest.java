@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.execution;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.LinkedHashMap;
@@ -8,6 +10,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.core.CoreExpr;
 import org.uet.dse.ocl2cypher.cypher.CypherArtifacts;
+import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Realization;
 import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
@@ -105,30 +108,28 @@ class R3CarrierRoundTripTest {
     @Test
     void realizationPublishesTheSameCanonicalTagAsTheCarrier() {
         var bool = new QNode.QExpr.Constant(SourceSpan.UNKNOWN, OclType.BOOLEAN, true);
-        var boolQuery = new QQuery(bool, null, QQuery.QResultShape.SCALAR,
-                QQuery.QueryMode.VALUE, OclType.BOOLEAN, null, null, false);
+        var boolQuery = ExpressionChecks.invariant(bool, null, null);
         var boolArtifact = Realization.realize(boolQuery, new GraphModel("r3"),
                 CypherAst.Dialect.CYPHER_5);
         assertTrue(boolArtifact.isSuccess(), () -> boolArtifact.diagnostics().toString());
-        assertEquals("Boolean3", boolArtifact.value().contract().elementTypeTag());
+        assertTrue(Serializer.cypherText(boolArtifact.value()).contains("Boolean3"));
 
         var one = new QNode.QExpr.Constant(SourceSpan.UNKNOWN, OclType.INTEGER,
                 BigInteger.ONE);
         OclType setType = OclType.set(OclType.INTEGER);
         var set = new QNode.QExpr.CollectionLiteral(SourceSpan.UNKNOWN,
                 CoreExpr.CollectionKind.SET, List.of(one), setType);
-        var setQuery = new QQuery(set, null, QQuery.QResultShape.SET,
-                QQuery.QueryMode.VALUE, setType, null, null, false);
+        var setQuery = ExpressionChecks.invariant(set, null, null);
         var setArtifact = Realization.realize(setQuery, new GraphModel("r3"),
                 CypherAst.Dialect.CYPHER_5);
         assertTrue(setArtifact.isSuccess(), () -> setArtifact.diagnostics().toString());
-        assertEquals("Set<Integer>", setArtifact.value().contract().elementTypeTag());
-        assertEquals(CypherArtifacts.OCL_BOTTOM,
-                setArtifact.value().contract().wholeBottomTag());
+        assertTrue(Serializer.cypherText(setArtifact.value()).contains("Set<Integer>"));
+        assertEquals(CypherAst.ResultShape.IDS, setArtifact.value().contract().shape());
+        assertTrue(Serializer.cypherText(setArtifact.value()).contains(CypherArtifacts.OCL_BOTTOM));
     }
 
     private static OclValue decode(CypherAst.CypherExpr encoded, OclType type) {
-        return Neo4jValueCodec.decodeTagged(eval(encoded), type);
+        return TaggedCarrierDecoder.decodeTagged(eval(encoded), type);
     }
 
     private static CypherAst.CypherExpr encode(OclValue value) {

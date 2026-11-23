@@ -97,8 +97,7 @@ class Neo4jFeatureMatrixTest {
             if (live) {
                 connectOnce(graph.value().graph());
                 System.out.println("Neo4j feature START: " + f.name());
-                var result = Neo4jExecutionAdapter.execute(
-                        session, r.value(), Map.of(), graph.value().graph());
+                var result = Neo4jExecutionAdapter.execute(session, Serializer.serialize(r.value()), Map.of(), graph.value().graph());
                 assertTrue(result.isSuccess(), "Neo4j query/decode failed for " + f.name());
                 var ids = result.value().violationIds();
                 assertEquals(ids.size(), new HashSet<>(ids).size(), "duplicate violation IDs");

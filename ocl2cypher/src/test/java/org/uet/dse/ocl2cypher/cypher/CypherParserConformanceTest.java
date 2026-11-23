@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import org.uet.dse.ocl2cypher.support.CapabilityEvidence;
 
 import java.math.BigInteger;
@@ -13,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.api.ValueQueryRequest;
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
 import org.uet.dse.ocl2cypher.diagnostics.Stage;
@@ -94,7 +96,7 @@ class CypherParserConformanceTest {
         String numericCollectionCarrier = "context Company inv Collected: "
                 + "self.employees->collect(e | e.age)->size() > 0";
         assertRealizationOutcome(compileViolationResult(numericCollectionCarrier, companies, companyData),
-                "R_NUMERIC_CAPABILITY", numericCollectionCarrier);
+                null, numericCollectionCarrier);
         // Integer decoding requires a certificate, not just toInteger().
         List<String> integerAttributeComparisons = List.of(
                 "context Company inv Adults: "
@@ -127,9 +129,9 @@ class CypherParserConformanceTest {
      */
     private static String expectedWitnessRejection(OclOperation op) {
         return switch (op) {
-            case REAL_FLOOR, REAL_ROUND, COLLECTION_COUNT, SET_UNION, SET_INTERSECTION ->
+            case REAL_FLOOR, REAL_ROUND ->
                 "R_NUMERIC_CAPABILITY";
-            case BOOLEAN_NOT, OCL_IS_UNDEFINED, BOOLEAN_AND, BOOLEAN_OR, BOOLEAN_XOR, BOOLEAN_IMPLIES, VALUE_EQUAL, VALUE_NOT_EQUAL, LESS_THAN, LESS_THAN_OR_EQUAL, GREATER_THAN, GREATER_THAN_OR_EQUAL, NUMERIC_ADD, NUMERIC_SUBTRACT, NUMERIC_MULTIPLY, NUMERIC_NEGATE, NUMERIC_ABS, NUMERIC_MIN, NUMERIC_MAX, REAL_DIVIDE, INTEGER_DIVIDE, INTEGER_MOD, COLLECTION_SUM, COLLECTION_SIZE, COLLECTION_IS_EMPTY, COLLECTION_NOT_EMPTY, COLLECTION_INCLUDES, COLLECTION_EXCLUDES, COLLECTION_INCLUDES_ALL, COLLECTION_EXCLUDES_ALL, ALL_INSTANCES, OCL_IS_TYPE_OF, OCL_IS_KIND_OF, OCL_AS_TYPE ->
+            case BOOLEAN_NOT, OCL_IS_UNDEFINED, BOOLEAN_AND, BOOLEAN_OR, BOOLEAN_XOR, BOOLEAN_IMPLIES, VALUE_EQUAL, VALUE_NOT_EQUAL, LESS_THAN, LESS_THAN_OR_EQUAL, GREATER_THAN, GREATER_THAN_OR_EQUAL, NUMERIC_ADD, NUMERIC_SUBTRACT, NUMERIC_MULTIPLY, NUMERIC_NEGATE, NUMERIC_ABS, NUMERIC_MIN, NUMERIC_MAX, REAL_DIVIDE, INTEGER_DIVIDE, INTEGER_MOD, COLLECTION_COUNT, SET_UNION, SET_INTERSECTION, COLLECTION_SUM, COLLECTION_SIZE, COLLECTION_IS_EMPTY, COLLECTION_NOT_EMPTY, COLLECTION_INCLUDES, COLLECTION_EXCLUDES, COLLECTION_INCLUDES_ALL, COLLECTION_EXCLUDES_ALL, ALL_INSTANCES, OCL_IS_TYPE_OF, OCL_IS_KIND_OF, OCL_AS_TYPE ->
                 null;
             default ->
                 throw new AssertionError("Unreviewed corpus expectation: " + op);
@@ -201,7 +203,7 @@ class CypherParserConformanceTest {
         assertTrue(core.isSuccess(), () -> "core: " + core.diagnostics());
         var graph = GraphBuilder.build(schema, snapshot);
         assertTrue(graph.isSuccess(), () -> "graph: " + graph.diagnostics());
-        var query = QCypTranslator.translate(core.value());
+        var query = ExpressionChecks.translate(core.value());
         assertTrue(query.isSuccess(), () -> "Q: " + query.diagnostics());
         return Realization.realize(query.value(), graph.value().graph(),
                 CypherAst.Dialect.CYPHER_5);
@@ -209,14 +211,14 @@ class CypherParserConformanceTest {
 
     private static Result<CypherAst.GeneratedArtifact> compileValueResult(
             String expression, SchemaModel schema, Snapshot snapshot) {
-        var frontend = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextual(expression, "Person"), schema);
+        var frontend = ExpressionChecks.parse(
+                Request.contextual(expression, "Person"), schema);
         assertTrue(frontend.isSuccess(), () -> "VALUE frontend: " + frontend.diagnostics());
-        var core = CoreLowering.lowerValueQuery(schema, frontend.value());
+        var core = ExpressionChecks.lower(schema, frontend.value());
         assertTrue(core.isSuccess(), () -> "VALUE core: " + core.diagnostics());
         var graph = GraphBuilder.build(schema, snapshot);
         assertTrue(graph.isSuccess(), () -> "VALUE graph: " + graph.diagnostics());
-        var query = QCypTranslator.translate(core.value());
+        var query = ExpressionChecks.translate(core.value());
         assertTrue(query.isSuccess(), () -> "VALUE Q: " + query.diagnostics());
         return Realization.realize(query.value(), graph.value().graph(),
                 CypherAst.Dialect.CYPHER_5);

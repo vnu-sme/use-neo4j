@@ -17,10 +17,4 @@ public final class OmgFrontend {
     public Result<List<OmgAs.OmgDocument>> elaborateDocuments(String source) {
         return parser.elaborateOmgDocuments(source);
     }
-
-    public Result<OmgAs.ExpressionInOcl> elaborateValueExpression(
-            String source, String contextClassKey, String contextVariableName) {
-        return parser.elaborateOmgValueExpression(
-                source, contextClassKey, contextVariableName);
-    }
 }

@@ -1,10 +1,12 @@
 package org.uet.dse.ocl2cypher.cypher;
 
 import static org.uet.dse.ocl2cypher.cypher.CypherArtifacts.*;
+import static org.uet.dse.ocl2cypher.qcyp.QNode.referenceCount;
 
-import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Optional;
 import org.uet.dse.ocl2cypher.core.CoreDeclaration;
 import org.uet.dse.ocl2cypher.cypher.CypherAst.*;
@@ -12,7 +14,6 @@ import org.uet.dse.ocl2cypher.diagnostics.Result;
 import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 import org.uet.dse.ocl2cypher.diagnostics.Stage;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.graph.GraphValueCodec;
 import org.uet.dse.ocl2cypher.graph.Uml2GraphEncodingContract;
 import org.uet.dse.ocl2cypher.qcyp.NormQ;
 import org.uet.dse.ocl2cypher.qcyp.QNode;
@@ -23,7 +24,7 @@ import org.uet.dse.ocl2cypher.runtime.OclType;
  * {@code R : Q_CYP → CypherAS}, factored as {@code R₀(Norm_Q(q))}.
  *
  * <p>Realization is observer-driven and read-only: object typing goes through
- * {@code ObjectInstanceOf}, an attribute through the
+ * {@code InstanceOf}, an attribute through the
  * {@code ObjectHasAttribute → AttributeValue} slot path, and navigation through
  * the fixed {@code LinkAssociateWith}/{@code LinkAggregates}/{@code LinkComposeOf}
  * family selected by the representation catalogue and constrained by the stable
@@ -41,7 +42,7 @@ public final class Realization {
     final NavigationRealization navigation;
     final CollectionRealization collections;
     final ScalarRealization scalars;
-    private final List<QueryParameter> parameters = new ArrayList<>();
+    private final Map<String, QueryParameter> parameters = new LinkedHashMap<>();
     private final FreshAliasSupply aliases = new FreshAliasSupply();
     private final IntegerRangeCertificates numericCertificates;
     private final ExactBinary64Certificates realCertificates;
@@ -61,115 +62,16 @@ public final class Realization {
 
     public static Result<GeneratedArtifact> realize(QQuery q, GraphModel graph,
                                                     CypherAst.Dialect dialect) {
-        Result<GeneratedArtifact> construction = constructWithoutValidation(q, graph, dialect);
-        if (construction.isFailure()) {
-            return construction;
-        }
-        GeneratedArtifact artifact = construction.value();
-        try {
-            CypherAstWellFormednessValidator.validate(artifact);
-            return Result.success(artifact);
-        } catch (IllegalArgumentException invalidArtifact) {
-            return Result.failure(Stage.R, "R_TARGET_WF", invalidArtifact.getMessage());
-        }
-    }
-
-    /**
-     * Construction boundary used by the R-4 refinement test. It deliberately
-     * omits the postcondition validator, allowing the test to establish that
-     * successful construction already satisfies WF rather than relying on the
-     * public method to validate its own output.
-     */
-    static Result<GeneratedArtifact> constructWithoutValidation(QQuery q, GraphModel graph,
-                                                                 CypherAst.Dialect dialect) {
         try {
             Realization r = new Realization(graph);
-            return Result.success(r.realizeQuery(NormQ.normalize(q), dialect));
+            return Result.success(r.realizeViolations(NormQ.normalize(q), dialect));
         } catch (RealizeError e) {
             return Result.failure(Stage.R, e.code, e.getMessage());
         }
     }
 
     private static SourceSpan querySpan(QQuery q) {
-        return q.expressionBody() != null ? q.expressionBody().span : q.planBody().span;
-    }
-
-    private GeneratedArtifact realizeQuery(QQuery q, CypherAst.Dialect dialect) {
-        if (q.mode() == QQuery.QueryMode.VIOLATIONS) {
-            return realizeViolations(q, dialect);
-        }
-        return realizeValue(q, dialect);
-    }
-
-    /**
-     * VALUE root: bind one context object by its stable application id, then
-     * return one tagged scalar or collection value.  The context typing path
-     * follows the dynamic class through the bounded inheritance closure, so a
-     * value query observes subclasses in the same way as OCL.
-     */
-    private GeneratedArtifact realizeValue(QQuery q, CypherAst.Dialect dialect) {
-        List<CypherClause> clauses = new ArrayList<>();
-        Ctx ctx = new Ctx();
-        if (q.contextClassKey() != null || q.selfVariable() != null) {
-            if (q.contextClassKey() == null || q.selfVariable() == null) {
-                throw new RealizeError("R_VALUE_CONTEXT",
-                        "VALUE context class and self declaration must be present together");
-            }
-            String selfAlias = fresh("self");
-            String directClass = fresh("directClass");
-            String contextClass = fresh("contextClass");
-            String idParam = "__oclContextId";
-            addParam(idParam, "Physical:StableObjectId", QueryParameter.Origin.PUBLIC, null);
-            String classParam = "__oclContextClassKey";
-            addParam(classParam, "Physical:ClassKey", QueryParameter.Origin.GENERATED,
-                    q.contextClassKey());
-
-            Pattern typing = new Pattern(List.of(new PathPattern(
-                    List.of(new NodePattern(selfAlias, List.of("Object"),
-                                    withModel(new PropertyMapEntry("use_id",
-                                            new ParameterExpr(idParam)))),
-                            new NodePattern(directClass, List.of("UmlClass"), modelProperty()),
-                            new NodePattern(contextClass, List.of("UmlClass"),
-                                    List.of(new PropertyMapEntry("modelKey",
-                                                    modelKeyExpr()),
-                                            new PropertyMapEntry("classKey",
-                                                    new ParameterExpr(classParam))))),
-                    List.of(new RelPattern(null, GraphModel.OBJECT_INSTANCE_OF,
-                                    RelDirection.OUTGOING, List.of()),
-                            new RelPattern(null, GraphModel.EXTENDS, RelDirection.OUTGOING,
-                                    List.of(), 0, navigation.inheritanceBound())))));
-            clauses.add(new MatchClause(typing, null));
-            OclType selfType = OclType.clazz(q.contextClassKey());
-            ctx.bindNode(q.selfVariable(), taggedObject(selfAlias, selfType),
-                    selfAlias);
-        }
-        CypherExpr result;
-        if (q.expressionBody() != null) {
-            result = realizeExpr(q.expressionBody(), ctx);
-        } else {
-            MaterializedPlan materialized = collections.materializePlan(q.planBody(), ctx);
-            result = bindOnce("valuePlan", materialized.value(), plan ->
-                    CypherArtifacts.collectionTag(q.resultType(),
-                            new PropertyAccess(plan, CypherArtifacts.OCL_ITEMS),
-                            new PropertyAccess(plan, CypherArtifacts.OCL_BOTTOM)));
-        }
-        ReturnClause ret = new ReturnClause(false,
-                List.of(new ProjectionItem(result, "result")));
-        clauses.add(ret);
-        CypherQuery query = new CypherQuery(clauses, true, querySpan(q));
-        ResultShape shape = switch (q.resultShape()) {
-            case SCALAR -> ResultShape.SCALAR;
-            case SET -> ResultShape.SET;
-            case BAG -> ResultShape.BAG;
-            case IDS -> throw new RealizeError("R_VALUE_SHAPE", "VALUE cannot return IDS");
-        };
-        String wholeBottom = q.resultType().isCollection()
-                ? CypherArtifacts.OCL_BOTTOM : null;
-        ResultContract contract = new ResultContract(shape, "result",
-                CypherArtifacts.typeTag(q.resultType()),
-                q.resultShape() == QQuery.QResultShape.SET,
-                wholeBottom);
-        return new GeneratedArtifact(dialect, query, contract, sortedParameters());
+        return q.expressionBody().span;
     }
 
     /**
@@ -193,7 +95,7 @@ public final class Realization {
                                 List.of(new PropertyMapEntry("modelKey", modelKeyExpr()),
                                         new PropertyMapEntry("classKey",
                                         new ParameterExpr(ctxParam))))),
-                List.of(new RelPattern(null, GraphModel.OBJECT_INSTANCE_OF,
+                List.of(new RelPattern(null, GraphModel.INSTANCE_OF,
                         RelDirection.OUTGOING, List.of()),
                         new RelPattern(null, GraphModel.EXTENDS, RelDirection.OUTGOING,
                                 List.of(), 0, navigation.inheritanceBound())))));
@@ -217,7 +119,7 @@ public final class Realization {
         CypherQuery query = new CypherQuery(List.of(scan, withBody, ret), true, querySpan(q));
         ResultContract contract = new ResultContract(ResultShape.IDS, "violationId",
                 "StableObjectId", true, null);
-        return new GeneratedArtifact(dialect, query, contract, sortedParameters());
+        return new GeneratedArtifact(dialect, query, contract, new ArrayList<>(parameters.values()));
     }
 
     /** {@code body.__oclBottom = true OR body.__oclValue = false}. */
@@ -253,8 +155,10 @@ public final class Realization {
             case QNode.QExpr.Binary binary -> scalars.realizeBinary(binary, ctx);
             case QNode.QExpr.Unary unary -> scalars.realizeUnary(unary, ctx);
             case QNode.QExpr.Materialize materialize -> collections.realizeMaterialize(materialize, ctx);
-            case QNode.QExpr.Exists3 exists -> collections.realizeExists(exists, ctx);
-            case QNode.QExpr.ForAll3 forAll -> collections.realizeForAll(forAll, ctx);
+            case QNode.QExpr.Exists3 exists -> collections.realizeQuantifier(
+                    exists.source, exists.iterator, exists.predicate, ctx, true);
+            case QNode.QExpr.ForAll3 forAll -> collections.realizeQuantifier(
+                    forAll.source, forAll.iterator, forAll.predicate, ctx, false);
             case QNode.QExpr.IfExpr conditional -> realizeIf(conditional, ctx);
             case QNode.QExpr.CollectionLiteral collection -> realizeCollectionLiteral(collection, ctx);
             case QNode.QExpr.Let let -> realizeLet(let, ctx);
@@ -262,21 +166,12 @@ public final class Realization {
             case QNode.QExpr.NavigateOne navigationExpr -> navigation.realizeNavigateOne(navigationExpr, ctx);
             case QNode.QExpr.TypeTest test -> navigation.realizeTypeTest(test, ctx);
             case QNode.QExpr.TypeCast cast -> navigation.realizeTypeCast(cast, ctx);
-            case QNode.QExpr.IncludesFamily includes -> collections.realizeIncludes(includes, ctx);
-            case QNode.QExpr.CountFamily count -> collections.realizeCount(count, ctx);
-            case QNode.QExpr.SetAlgebra algebra -> collections.realizeSetAlgebra(algebra, ctx);
             default -> throw new RealizeError("R_UNCOVERED_CONSTRUCTOR",
                     "no R rule for " + e.getClass().getSimpleName());
         };
     }
 
     private void requireNumericDomain(QNode.QExpr e, Ctx ctx) {
-        if (e.type.isCollection() && e.type.elementType().isNumeric()
-                && !(e instanceof QNode.QExpr.Bottom)
-                && !(e instanceof QNode.QExpr.CollectionLiteral)
-                && !(e instanceof QNode.QExpr.Parameter)) {
-            throw numericCapability("numeric collection carrier : " + e.type);
-        }
         // Only an explicit certificate authorizes native numeric realization.
         // Certificates are snapshot-bound and lexical bindings transport the
         // witness of their bound expression instead of widening to all INT64.
@@ -289,7 +184,7 @@ public final class Realization {
             if (e.type.equals(OclType.REAL)
                     && realCertificates.certify(e, ctx::exactCertificate).isEmpty()
                     && !(e instanceof QNode.QExpr.Parameter)) {
-                throw new RealizeError(org.uet.dse.ocl2cypher.diagnostics.RuleId.R_REAL_EXACT_UNSUPPORTED,
+                throw new RealizeError("R-REAL-EXACT-UNSUPPORTED",
                         "Real expression requires an exact realization certificate: "
                                 + e.getClass().getSimpleName());
             }
@@ -411,20 +306,6 @@ public final class Realization {
         });
     }
 
-    /** To-one navigation: exactly one matching target, else typed bottom. */
-
-    /** Realize every qualifier once, then expose only its bound reference. */
-
-    /** Direct dynamic-class match used by exact tests and reflexive casts. */
-
-    /** oclAsType: bottom or non-conforming → typed bottom; else re-tag identity. */
-
-    /** includes/excludes/includesAll/excludesAll over a tagged collection. */
-
-    /** Canonical includes/excludes body shared by legacy and Binary Q nodes. */
-
-    /** size/count/sum over a tagged collection; whole-bottom propagates. */
-
     private CypherExpr realizeIf(QNode.QExpr.IfExpr iff, Ctx ctx) {
         CypherExpr c = realizeExpr(iff.condition, ctx);
         CypherExpr t = realizeExpr(iff.thenExpr, ctx);
@@ -445,177 +326,11 @@ public final class Realization {
 
     }
 
-    /** Predicate tags and source-bottom guard used by exists/forAll folds. */
-    record FoldedPredicates(CypherExpr value) {
-    }
-
-    // ---- predicate-list quantifiers -------------------------------------
-
-    /** {@code any(p IN preds WHERE p.__oclBottom = false AND p.__oclValue = <value>)}. */
-
-    // ---- binary/unary ----------------------------------------------------
-
-    /** includesAll/excludesAll quantify over support, not Bag multiplicity. */
-
-    /** Set union/intersection with typed equality and strict whole-bottom propagation. */
-
-    /** Extensional Set equality and multiplicity-aware Bag equality. */
-
-    /** Native Boolean equality for two tagged atomic values. */
-
     // ---- helpers ---------------------------------------------------------
-
-    /** Discharge the stored-decimal premise for the concrete attribute read. */
-    void requireStoredIntegerInt64(QNode.QExpr.ReadAttribute attribute) {
-        String attributeKey = attribute.ownerClassKey + "::" + attribute.attributeName;
-        for (GraphModel.Node node : graph.nodes()) {
-            if (!"ATTRIBUTE_VALUE".equals(node.observationRole())
-                    || !attributeKey.equals(node.properties().get("attributeKey"))
-                    || !GraphValueCodec.DEFINED.equals(
-                            node.properties().get(GraphValueCodec.VALUE_STATE))) {
-                continue;
-            }
-            String payload = node.properties().get(GraphValueCodec.PAYLOAD);
-            try {
-                BigInteger value = new BigInteger(payload);
-                if (value.compareTo(IntegerRangeCertificates.MIN) < 0
-                        || value.compareTo(IntegerRangeCertificates.MAX) > 0) {
-                    throw numericCapability("stored Integer attribute " + attributeKey
-                            + " contains a value outside signed INT64");
-                }
-            } catch (NumberFormatException malformed) {
-                throw numericCapability("stored Integer attribute " + attributeKey
-                        + " has a non-canonical payload");
-            }
-        }
-    }
 
     static RealizeError numericCapability(String operation) {
         return new RealizeError("R_NUMERIC_CAPABILITY",
                 "No exact native range/precision certificate for " + operation);
-    }
-
-    /** Build a Boolean OR expression without relying on host-language null semantics. */
-
-    /** Count declaration-identity uses, saturated at two for the let policy. */
-    private static int referenceCount(QNode.QExpr expression, CoreDeclaration declaration) {
-        if (expression instanceof QNode.QExpr.Variable variable) {
-            return variable.declaration == declaration ? 1 : 0;
-        }
-        if (expression instanceof QNode.QExpr.Parameter
-                || expression instanceof QNode.QExpr.Bottom
-                || expression instanceof QNode.QExpr.Constant) {
-            return 0;
-        }
-        if (expression instanceof QNode.QExpr.Coerce coerce) {
-            return referenceCount(coerce.source, declaration);
-        }
-        if (expression instanceof QNode.QExpr.Let let) {
-            return uses(referenceCount(let.value, declaration),
-                    referenceCount(let.body, declaration));
-        }
-        if (expression instanceof QNode.QExpr.IfExpr conditional) {
-            return uses(referenceCount(conditional.condition, declaration),
-                    referenceCount(conditional.thenExpr, declaration),
-                    referenceCount(conditional.elseExpr, declaration));
-        }
-        if (expression instanceof QNode.QExpr.ReadAttribute attribute) {
-            return referenceCount(attribute.source, declaration);
-        }
-        if (expression instanceof QNode.QExpr.NavigateOne navigation) {
-            return uses(referenceCount(navigation.source, declaration),
-                    referenceCount(navigation.qualifiers, declaration));
-        }
-        if (expression instanceof QNode.QExpr.TypeTest test) {
-            return referenceCount(test.source, declaration);
-        }
-        if (expression instanceof QNode.QExpr.TypeCast cast) {
-            return referenceCount(cast.source, declaration);
-        }
-        if (expression instanceof QNode.QExpr.Unary unary) {
-            return referenceCount(unary.operand, declaration);
-        }
-        if (expression instanceof QNode.QExpr.Binary binary) {
-            return uses(referenceCount(binary.left, declaration),
-                    referenceCount(binary.right, declaration));
-        }
-        if (expression instanceof QNode.QExpr.Exists3 exists) {
-            return uses(referenceCount(exists.source, declaration),
-                    referenceCount(exists.predicate, declaration));
-        }
-        if (expression instanceof QNode.QExpr.ForAll3 forAll) {
-            return uses(referenceCount(forAll.source, declaration),
-                    referenceCount(forAll.predicate, declaration));
-        }
-        if (expression instanceof QNode.QExpr.CollectionLiteral collection) {
-            return referenceCount(collection.elements, declaration);
-        }
-        if (expression instanceof QNode.QExpr.IncludesFamily includes) {
-            return uses(referenceCount(includes.source, declaration),
-                    referenceCount(includes.element, declaration));
-        }
-        if (expression instanceof QNode.QExpr.CountFamily count) {
-            return uses(referenceCount(count.source, declaration),
-                    count.element == null ? 0 : referenceCount(count.element, declaration));
-        }
-        if (expression instanceof QNode.QExpr.SetAlgebra algebra) {
-            return uses(referenceCount(algebra.left, declaration),
-                    referenceCount(algebra.right, declaration));
-        }
-        if (expression instanceof QNode.QExpr.Materialize materialize) {
-            return referenceCount(materialize.plan, declaration);
-        }
-        throw new IllegalStateException("uncovered Q expression in reference count: "
-                + expression.getClass().getSimpleName());
-    }
-
-    static int referenceCount(QNode.QPlan plan, CoreDeclaration declaration) {
-        if (plan instanceof QNode.QPlan.FromCollection from) {
-            return referenceCount(from.collection, declaration);
-        }
-        if (plan instanceof QNode.QPlan.ScanClass) {
-            return 0;
-        }
-        if (plan instanceof QNode.QPlan.NavigateMany navigation) {
-            return uses(referenceCount(navigation.source, declaration),
-                    referenceCount(navigation.qualifiers, declaration));
-        }
-        if (plan instanceof QNode.QPlan.Filter filter) {
-            return uses(referenceCount(filter.source, declaration),
-                    referenceCount(filter.predicate, declaration));
-        }
-        if (plan instanceof QNode.QPlan.Collect collect) {
-            return uses(referenceCount(collect.source, declaration),
-                    referenceCount(collect.body, declaration));
-        }
-        if (plan instanceof QNode.QPlan.Distinct distinct) {
-            return referenceCount(distinct.source, declaration);
-        }
-        if (plan instanceof QNode.QPlan.PlanLet let) {
-            return uses(referenceCount(let.value, declaration),
-                    referenceCount(let.body, declaration));
-        }
-        throw new IllegalStateException("uncovered Q plan in reference count: "
-                + plan.getClass().getSimpleName());
-    }
-
-    private static int referenceCount(List<QNode.QExpr> expressions,
-                                      CoreDeclaration declaration) {
-        int count = 0;
-        for (QNode.QExpr expression : expressions) {
-            count = uses(count, referenceCount(expression, declaration));
-            if (count == 2) return count;
-        }
-        return count;
-    }
-
-    private static int uses(int... counts) {
-        int total = 0;
-        for (int count : counts) {
-            total += count;
-            if (total >= 2) return 2;
-        }
-        return total;
     }
 
     /**
@@ -674,23 +389,12 @@ public final class Realization {
     }
 
     void addParam(String name, String tag, QueryParameter.Origin origin, String value) {
-        for (QueryParameter p : parameters) {
-            if (p.name().equals(name)) {
-                if (!p.logicalTypeTag().equals(tag) || p.origin() != origin
-                        || !java.util.Objects.equals(p.canonicalValue(), value)) {
-                    throw new RealizeError("R_PARAMETER_COLLISION",
-                            "incompatible parameter declarations share name " + name);
-                }
-                return;
-            }
+        QueryParameter parameter = new QueryParameter(name, tag, origin, value);
+        QueryParameter previous = parameters.putIfAbsent(name, parameter);
+        if (previous != null && !previous.equals(parameter)) {
+            throw new RealizeError("R_PARAMETER_COLLISION",
+                    "incompatible parameter declarations share name " + name);
         }
-        parameters.add(new QueryParameter(name, tag, origin, value));
-    }
-
-    private List<QueryParameter> sortedParameters() {
-        return parameters.stream()
-                .sorted(java.util.Comparator.comparing(QueryParameter::name))
-                .toList();
     }
 
     String fresh(String base) {
@@ -722,48 +426,47 @@ public final class Realization {
     }
 
     static final class Ctx {
-        private final java.util.Map<org.uet.dse.ocl2cypher.core.CoreDeclaration, Binding> scope
+        private final Map<CoreDeclaration, Binding> scope
                 = new java.util.IdentityHashMap<>();
 
-        void bind(org.uet.dse.ocl2cypher.core.CoreDeclaration declaration,
+        void bind(CoreDeclaration declaration,
                   CypherExpr value) {
             bind(declaration, value, Optional.empty(), Optional.empty());
         }
 
-        void bind(org.uet.dse.ocl2cypher.core.CoreDeclaration declaration,
+        void bind(CoreDeclaration declaration,
                   CypherExpr value,
                   Optional<IntegerRangeCertificates.Certificate> integerCertificate,
                   Optional<ExactBinary64Certificates.Certificate> exactCertificate) {
-            if (scope.containsKey(declaration)) {
-                throw new RealizeError("R_SCOPE",
-                        "declaration identity is already live: " + declaration.name());
-            }
-            scope.put(declaration, new Binding(value,
+            putBinding(declaration, new Binding(value,
                     integerCertificate, exactCertificate));
         }
 
-        void bindNode(org.uet.dse.ocl2cypher.core.CoreDeclaration declaration,
+        void bindNode(CoreDeclaration declaration,
                       CypherExpr value, String nodeAlias) {
-            if (scope.containsKey(declaration)) {
-                throw new RealizeError("R_SCOPE",
-                        "declaration identity is already live: " + declaration.name());
-            }
-            scope.put(declaration, new Binding(value, Optional.empty(),
+            putBinding(declaration, new Binding(value, Optional.empty(),
                     Optional.empty(), Optional.of(nodeAlias)));
         }
 
-        Binding lookup(org.uet.dse.ocl2cypher.core.CoreDeclaration declaration) {
+        private void putBinding(CoreDeclaration declaration, Binding binding) {
+            if (scope.putIfAbsent(declaration, binding) != null) {
+                throw new RealizeError("R_SCOPE",
+                        "declaration identity is already live: " + declaration.name());
+            }
+        }
+
+        Binding lookup(CoreDeclaration declaration) {
             return scope.get(declaration);
         }
 
         Optional<IntegerRangeCertificates.Certificate> integerCertificate(
-                org.uet.dse.ocl2cypher.core.CoreDeclaration declaration) {
+                CoreDeclaration declaration) {
             Binding binding = lookup(declaration);
             return binding == null ? Optional.empty() : binding.integerCertificate;
         }
 
         Optional<ExactBinary64Certificates.Certificate> exactCertificate(
-                org.uet.dse.ocl2cypher.core.CoreDeclaration declaration) {
+                CoreDeclaration declaration) {
             Binding binding = lookup(declaration);
             return binding == null ? Optional.empty() : binding.exactCertificate;
         }

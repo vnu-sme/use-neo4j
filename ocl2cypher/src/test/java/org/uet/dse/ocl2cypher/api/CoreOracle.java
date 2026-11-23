@@ -3,7 +3,7 @@ package org.uet.dse.ocl2cypher.api;
 import java.util.List;
 import org.uet.dse.ocl2cypher.core.CoreInterpreter;
 import org.uet.dse.ocl2cypher.core.CoreInvariant;
-import org.uet.dse.ocl2cypher.core.CoreUnit;
+import org.uet.dse.ocl2cypher.core.CoreInvariant;
 import org.uet.dse.ocl2cypher.diagnostics.*;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
@@ -48,7 +48,7 @@ public final class CoreOracle {
      */
     public static boolean violates(String ocl, SchemaModel sm, Snapshot sn, String objectId) {
         var units = compileSingleInvariant(ocl, sm);
-        CoreUnit unit = units.get(0);
+        CoreInvariant unit = units.get(0);
         CoreInterpreter.Env env = new CoreInterpreter.Env();
         env.bind(unit.selfVariable(),
                 new OclValue.ObjectValue(OclType.clazz(unit.contextClassKey()), objectId));
@@ -64,7 +64,7 @@ public final class CoreOracle {
 
     public static List<String> violationsOclEq(String ocl, SchemaModel sm, Snapshot sn) {
         var units = compileSingleInvariant(ocl, sm);
-        CoreUnit unit = units.get(0);
+        CoreInvariant unit = units.get(0);
         java.util.List<String> violations = new java.util.ArrayList<>();
         for (String sid : sn.objectsOfClass(sm, unit.contextClassKey())) {
             if (violates(ocl, sm, sn, sid)) {

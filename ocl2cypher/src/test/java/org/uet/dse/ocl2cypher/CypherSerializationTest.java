@@ -1,5 +1,9 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.QNode;
+
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.math.BigInteger;
 import java.util.List;
 
@@ -35,7 +39,7 @@ import org.uet.dse.ocl2cypher.source.omg.OmgAs;
  * The assertions do not check the raw string byte-for-byte (that is the
  * serializer's own determinism concern); they check the semantics-bearing shape
  * the specification requires: a violation query scans the context via
- * {@code ObjectInstanceOf}, keeps rows whose tagged body is bottom or false,
+ * {@code InstanceOf}, keeps rows whose tagged body is bottom or false,
  * and returns a DISTINCT stable id — and that a native {@code null} appears
  * only as the guarded payload of a bottom tag, never as a returned value.
  */
@@ -92,8 +96,8 @@ class CypherSerializationTest {
 
         assertTrue(text.startsWith("CYPHER 5"), "dialect header emitted once");
         assertTrue(text.contains("MATCH"), "context scan present");
-        assertTrue(text.contains(":`" + "ObjectInstanceOf" + "`"),
-                "typing goes through ObjectInstanceOf, not a guessed label: " + text);
+        assertTrue(text.contains(":`" + "InstanceOf" + "`"),
+                "typing goes through InstanceOf, not a guessed label: " + text);
         assertTrue(text.contains("RETURN DISTINCT"),
                 "violation ids are DISTINCT stable ids");
         assertTrue(text.contains("`use_id`"), "projects the stable object id");
@@ -145,8 +149,7 @@ class CypherSerializationTest {
         var decl = new CoreDeclaration(1, "p", CoreDeclaration.Kind.ITERATOR, OclType.clazz("Person"));
         var plan = new org.uet.dse.ocl2cypher.qcyp.QNode.QPlan.ScanClass(
                 SourceSpan.UNKNOWN, "Person", decl);
-        var q = new QQuery(null, plan, QQuery.QResultShape.SET, QQuery.QueryMode.VALUE,
-                plan.type, null, null, false);
+        var q = ExpressionChecks.invariant(new QNode.QExpr.Materialize(plan.span, plan), null, null);
         var artifact = Realization.realize(q, graph.value().graph(), CypherAst.Dialect.CYPHER_5);
         assertTrue(artifact.isSuccess(), () -> artifact.diagnostics().toString());
         String text = Serializer.cypherText(artifact.value());

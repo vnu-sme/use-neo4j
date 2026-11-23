@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import static org.uet.dse.ocl2cypher.SemanticBoundaryFixtures.*;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -10,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.api.ValueQueryRequest;
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
 import org.uet.dse.ocl2cypher.core.CoreInterpreter;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
@@ -150,7 +152,7 @@ class ScalarBoundaryRegressionTest {
         var doc = parsed.value().get(0);
         var lowered = CoreLowering.lower(sm, doc, doc.constraints.get(0));
         assertTrue(lowered.isSuccess(), () -> lowered.diagnostics().toString());
-        var translated = QCypTranslator.translate(lowered.value());
+        var translated = ExpressionChecks.translate(lowered.value());
         assertTrue(translated.isSuccess(), () -> translated.diagnostics().toString());
         GraphModel graph = GraphBuilder.build(sm, sn).value().graph();
         CoreInterpreter.Env env = new CoreInterpreter.Env();
@@ -190,7 +192,7 @@ class ScalarBoundaryRegressionTest {
             var doc = fe.value().get(0);
             var core = CoreLowering.lower(sm, doc, doc.constraints.get(0));
             assertTrue(core.isSuccess(), () -> core.diagnostics().toString());
-            var q = QCypTranslator.translate(core.value());
+            var q = ExpressionChecks.translate(core.value());
             assertTrue(q.isSuccess(), () -> q.diagnostics().toString());
             var graph = GraphBuilder.build(sm, sn);
             assertTrue(graph.isSuccess(), () -> graph.diagnostics().toString());
@@ -211,16 +213,16 @@ class ScalarBoundaryRegressionTest {
         var graph = GraphBuilder.build(schema, sn);
         assertTrue(graph.isSuccess(), () -> graph.diagnostics().toString());
 
-        var fe = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextual("self.age", "Person"), schema);
+        var fe = ExpressionChecks.parse(
+                Request.contextual("self.age", "Person"), schema);
         assertTrue(fe.isSuccess(), () -> fe.diagnostics().toString());
-        var lowered = CoreLowering.lowerValueQuery(schema, fe.value());
+        var lowered = ExpressionChecks.lower(schema, fe.value());
         assertTrue(lowered.isSuccess(), () -> lowered.diagnostics().toString());
-        var q = QCypTranslator.translate(lowered.value());
+        var q = ExpressionChecks.translate(lowered.value());
         assertTrue(q.isSuccess(), () -> q.diagnostics().toString());
         var r = Realization.realize(q.value(), graph.value().graph(), CypherAst.Dialect.CYPHER_5);
         assertTrue(r.isSuccess(), () -> r.diagnostics().toString());
-        assertEquals(CypherAst.ResultShape.SCALAR, r.value().contract().shape());
+        assertEquals(CypherAst.ResultShape.IDS, r.value().contract().shape());
     }
 
     @Test

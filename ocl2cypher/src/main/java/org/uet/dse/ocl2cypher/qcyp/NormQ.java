@@ -1,206 +1,70 @@
 package org.uet.dse.ocl2cypher.qcyp;
 
-import java.util.ArrayList;
-import java.util.List;
-
 /** Deterministic, recursive normalization pass for Q_CYP. */
 public final class NormQ {
     private NormQ() {
     }
 
     /** Normalize the unique query body while preserving every root contract field. */
-    public static QQuery normalize(QQuery q) {
-        if (q == null) {
-            throw new IllegalArgumentException("Q query is required");
-        }
-        QNode.QExpr expression = q.expressionBody() == null
-                ? null : normalizeExpr(q.expressionBody());
-        QNode.QPlan plan = q.planBody() == null ? null : normalizePlan(q.planBody());
-        if (expression == q.expressionBody() && plan == q.planBody()) {
-            return q;
-        }
-        return new QQuery(expression, plan,
-                q.resultShape(), q.mode(), q.resultType(), q.contextClassKey(),
-                q.selfVariable(), q.identityProjection());
+    public static QQuery normalize(QQuery query) {
+        if (query == null) throw new IllegalArgumentException("Q query is required");
+        QNode.QExpr expression = normalizeExpr(query.expressionBody());
+        return expression == query.expressionBody() ? query
+                : new QQuery(expression, query.contextClassKey(), query.selfVariable());
     }
 
-    /** Normalize every expression subtree exactly once, preserving its type and kind. */
-    public static QNode.QExpr normalizeExpr(QNode.QExpr e) {
-        if (e instanceof QNode.QExpr.Let x) {
-            QNode.QExpr value = normalizeExpr(x.value);
-            QNode.QExpr body = normalizeExpr(x.body);
-            return value == x.value && body == x.body ? e
-                    : new QNode.QExpr.Let(x.span, x.binder, value, body);
-        }
-        if (e instanceof QNode.QExpr.IfExpr x) {
-            QNode.QExpr condition = normalizeExpr(x.condition);
-            QNode.QExpr thenExpr = normalizeExpr(x.thenExpr);
-            QNode.QExpr elseExpr = normalizeExpr(x.elseExpr);
-            return condition == x.condition && thenExpr == x.thenExpr && elseExpr == x.elseExpr
-                    ? e : new QNode.QExpr.IfExpr(x.span, condition, thenExpr, elseExpr, x.type);
-        }
-        if (e instanceof QNode.QExpr.ReadAttribute x) {
-            QNode.QExpr source = normalizeExpr(x.source);
-            return source == x.source ? e : new QNode.QExpr.ReadAttribute(x.span, source,
-                    x.ownerClassKey, x.attributeName, x.type);
-        }
-        if (e instanceof QNode.QExpr.NavigateOne x) {
-            QNode.QExpr source = normalizeExpr(x.source);
-            List<QNode.QExpr> qualifiers = normalizeExpressions(x.qualifiers);
-            return source == x.source && qualifiers == x.qualifiers ? e
-                    : new QNode.QExpr.NavigateOne(x.span, source,
-                    x.associationKey, x.roleName, qualifiers, x.type,
-                    x.reverse, x.associationClass, x.viaAssociationClass);
-        }
-        if (e instanceof QNode.QExpr.TypeTest x) {
-            QNode.QExpr source = normalizeExpr(x.source);
-            return source == x.source ? e
-                    : new QNode.QExpr.TypeTest(x.span, x.testKind, source, x.targetClassKey);
-        }
-        if (e instanceof QNode.QExpr.TypeCast x) {
-            QNode.QExpr source = normalizeExpr(x.source);
-            return source == x.source ? e
-                    : new QNode.QExpr.TypeCast(x.span, source, x.targetClassKey);
-        }
-        if (e instanceof QNode.QExpr.Unary x) {
-            QNode.QExpr operand = normalizeExpr(x.operand);
-            return operand == x.operand ? e
-                    : new QNode.QExpr.Unary(x.span, x.operator, operand, x.type);
-        }
-        if (e instanceof QNode.QExpr.Binary x) {
-            QNode.QExpr left = normalizeExpr(x.left);
-            QNode.QExpr right = normalizeExpr(x.right);
-            return left == x.left && right == x.right ? e
-                    : new QNode.QExpr.Binary(x.span, x.operator, left, right, x.type);
-        }
-        if (e instanceof QNode.QExpr.Coerce x) {
-            QNode.QExpr source = normalizeExpr(x.source);
-            return source == x.source ? e
-                    : new QNode.QExpr.Coerce(x.span, x.kind, x.sourceType, source, x.type);
-        }
-        if (e instanceof QNode.QExpr.Exists3 x) {
-            QNode.QPlan source = normalizePlan(x.source);
-            QNode.QExpr predicate = normalizeExpr(x.predicate);
-            return source == x.source && predicate == x.predicate ? e
-                    : new QNode.QExpr.Exists3(x.span, source, x.iterator, predicate);
-        }
-        if (e instanceof QNode.QExpr.ForAll3 x) {
-            QNode.QPlan source = normalizePlan(x.source);
-            QNode.QExpr predicate = normalizeExpr(x.predicate);
-            return source == x.source && predicate == x.predicate ? e
-                    : new QNode.QExpr.ForAll3(x.span, source, x.iterator, predicate);
-        }
-        if (e instanceof QNode.QExpr.CollectionLiteral x) {
-            List<QNode.QExpr> elements = normalizeExpressions(x.elements);
-            return elements == x.elements ? e
-                    : new QNode.QExpr.CollectionLiteral(x.span, x.collectionKind,
-                            elements, x.type);
-        }
-        if (e instanceof QNode.QExpr.IncludesFamily x) {
-            org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp op = switch (x.includesKind) {
-                case INCLUDES -> org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_INCLUDES;
-                case EXCLUDES -> org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_EXCLUDES;
-                case INCLUDES_ALL -> org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_INCLUDES_ALL;
-                case EXCLUDES_ALL -> org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_EXCLUDES_ALL;
-                default -> throw new IllegalArgumentException(
-                        "not an includes-family constructor: " + x.includesKind);
-            };
-            return new QNode.QExpr.Binary(x.span, op, normalizeExpr(x.source),
-                    normalizeExpr(x.element), x.type);
-        }
-        if (e instanceof QNode.QExpr.CountFamily x) {
-            QNode.QExpr source = normalizeExpr(x.source);
-            return switch (x.countKind) {
-                case SIZE -> new QNode.QExpr.Unary(x.span,
-                        org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_SIZE,
-                        source, x.type);
-                case IS_EMPTY -> new QNode.QExpr.Unary(x.span,
-                        org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_IS_EMPTY,
-                        source, x.type);
-                case NOT_EMPTY -> new QNode.QExpr.Unary(x.span,
-                        org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_NOT_EMPTY,
-                        source, x.type);
-                case SUM -> new QNode.QExpr.Unary(x.span,
-                        org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_SUM,
-                        source, x.type);
-                case COUNT -> new QNode.QExpr.Binary(x.span,
-                        org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_COUNT,
-                        source, normalizeExpr(x.element), x.type);
-                default -> throw new IllegalArgumentException(
-                        "not a count-family constructor: " + x.countKind);
-            };
-        }
-        if (e instanceof QNode.QExpr.SetAlgebra x) {
-            return new QNode.QExpr.Binary(x.span, x.operator,
-                    normalizeExpr(x.left), normalizeExpr(x.right), x.type);
-        }
-        if (e instanceof QNode.QExpr.Materialize x) {
-            QNode.QPlan plan = normalizePlan(x.plan);
-            return plan == x.plan ? e : new QNode.QExpr.Materialize(x.span, plan);
-        }
-        if (e instanceof QNode.QExpr.Variable || e instanceof QNode.QExpr.Parameter
-                || e instanceof QNode.QExpr.Bottom || e instanceof QNode.QExpr.Constant) {
+    public static QNode.QExpr normalizeExpr(QNode.QExpr expression) {
+        return NORMALIZER.expression(expression);
+    }
+
+    public static QNode.QPlan normalizePlan(QNode.QPlan plan) {
+        return NORMALIZER.plan(plan);
+    }
+
+    private static final QRewriter NORMALIZER = new QRewriter() {
+        @Override public QNode.QExpr expression(QNode.QExpr expression) {
+            QNode.QExpr e = super.expression(expression);
+            if (e instanceof QNode.QExpr.IncludesFamily x) {
+                org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp op = switch (x.includesKind) {
+                    case INCLUDES -> org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_INCLUDES;
+                    case EXCLUDES -> org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_EXCLUDES;
+                    case INCLUDES_ALL -> org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_INCLUDES_ALL;
+                    case EXCLUDES_ALL -> org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_EXCLUDES_ALL;
+                    default -> throw new IllegalArgumentException(
+                            "not an includes-family constructor: " + x.includesKind);
+                };
+                return new QNode.QExpr.Binary(x.span, op, x.source,
+                        x.element, x.type);
+            }
+            if (e instanceof QNode.QExpr.CountFamily x) {
+                QNode.QExpr source = x.source;
+                return switch (x.countKind) {
+                    case SIZE -> new QNode.QExpr.Unary(x.span,
+                            org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_SIZE,
+                            source, x.type);
+                    case IS_EMPTY -> new QNode.QExpr.Unary(x.span,
+                            org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_IS_EMPTY,
+                            source, x.type);
+                    case NOT_EMPTY -> new QNode.QExpr.Unary(x.span,
+                            org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_NOT_EMPTY,
+                            source, x.type);
+                    case SUM -> new QNode.QExpr.Unary(x.span,
+                            org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_SUM,
+                            source, x.type);
+                    case COUNT -> new QNode.QExpr.Binary(x.span,
+                            org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.COLLECTION_COUNT,
+                            source, x.element, x.type);
+                    default -> throw new IllegalArgumentException(
+                            "not a count-family constructor: " + x.countKind);
+                };
+            }
+            if (e instanceof QNode.QExpr.SetAlgebra x) {
+                return new QNode.QExpr.Binary(x.span, x.operator,
+                        x.left, x.right, x.type);
+            }
             return e;
         }
-        throw new IllegalArgumentException("uncovered QExpr normalization case: "
-                + e.getClass().getName());
-    }
-
-    /** Normalize plan subtrees, including expressions embedded in plan nodes. */
-    public static QNode.QPlan normalizePlan(QNode.QPlan p) {
-        if (p instanceof QNode.QPlan.FromCollection x) {
-            QNode.QExpr collection = normalizeExpr(x.collection);
-            return collection == x.collection ? p
-                    : new QNode.QPlan.FromCollection(x.span, collection);
-        }
-        if (p instanceof QNode.QPlan.NavigateMany x) {
-            QNode.QExpr source = normalizeExpr(x.source);
-            List<QNode.QExpr> qualifiers = normalizeExpressions(x.qualifiers);
-            return source == x.source && qualifiers == x.qualifiers ? p
-                    : new QNode.QPlan.NavigateMany(x.span, source,
-                    x.associationKey, x.roleName, qualifiers, x.type,
-                    x.reverse, x.associationClass, x.viaAssociationClass);
-        }
-        if (p instanceof QNode.QPlan.Filter x) {
-            QNode.QPlan source = normalizePlan(x.source);
-            QNode.QExpr predicate = normalizeExpr(x.predicate);
-            return source == x.source && predicate == x.predicate ? p
-                    : new QNode.QPlan.Filter(x.span, source, x.iterator, predicate, x.isSelect);
-        }
-        if (p instanceof QNode.QPlan.Collect x) {
-            QNode.QPlan source = normalizePlan(x.source);
-            QNode.QExpr body = normalizeExpr(x.body);
-            return source == x.source && body == x.body ? p
-                    : new QNode.QPlan.Collect(x.span, source, x.iterator, body);
-        }
-        if (p instanceof QNode.QPlan.Distinct x) {
-            QNode.QPlan source = normalizePlan(x.source);
-            return source == x.source ? p : new QNode.QPlan.Distinct(x.span, source);
-        }
-        if (p instanceof QNode.QPlan.PlanLet x) {
-            QNode.QExpr value = normalizeExpr(x.value);
-            QNode.QPlan body = normalizePlan(x.body);
-            return value == x.value && body == x.body ? p
-                    : new QNode.QPlan.PlanLet(x.span, x.binder, value, body);
-        }
-        if (p instanceof QNode.QPlan.ScanClass) {
-            return p;
-        }
-        throw new IllegalArgumentException("uncovered QPlan normalization case: "
-                + p.getClass().getName());
-    }
-
-    /** Preserve list identity when no child required normalization. */
-    private static List<QNode.QExpr> normalizeExpressions(List<QNode.QExpr> expressions) {
-        List<QNode.QExpr> normalized = new ArrayList<>(expressions.size());
-        boolean changed = false;
-        for (QNode.QExpr expression : expressions) {
-            QNode.QExpr next = normalizeExpr(expression);
-            normalized.add(next);
-            changed |= next != expression;
-        }
-        return changed ? List.copyOf(normalized) : expressions;
-    }
+    };
 
     /** Deterministic semantic-tree key used by normalization/property tests and traces. */
     public static String structuralKey(QNode.QExpr expression) {

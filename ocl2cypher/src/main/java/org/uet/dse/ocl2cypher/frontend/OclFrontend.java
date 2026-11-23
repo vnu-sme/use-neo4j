@@ -24,8 +24,7 @@ import org.uet.dse.ocl2cypher.source.omg.OclOperation;
  * {@code BinaryExpression}/{@code UnaryExpression} metaclasses — operators
  * become resolved {@link OmgAs.OperationCallExp}s.
  *
- * <p>Precedence (weakest first), all infix levels left-associative per OMG OCL
- * 2.4: implies &lt; xor &lt; or &lt; and &lt; equality &lt; relational &lt;
+ * <p>Precedence (weakest first): implies &lt; xor &lt; or &lt; and &lt; equality &lt; relational &lt;
  * additive &lt; multiplicative (incl. contextual {@code div}/{@code mod}) &lt;
  * unary &lt; postfix.
  */
@@ -58,38 +57,6 @@ final class OclFrontend {
             return Result.success(docs);
         } catch (FrontendError e) {
             return Result.failure(e.diagnostic());
-        }
-    }
-
-    /** Public value-query product: resolved OMG-AS with declaration identity. */
-    Result<OmgAs.ExpressionInOcl> elaborateOmgValueExpression(
-            String source, String contextClassKey, String contextVariableName) {
-        this.toks = new OclLexer(source).tokenize();
-        this.idx = 0;
-        try {
-            if ((contextClassKey == null) != (contextVariableName == null)) {
-                throw error("E_VALUE_CONTEXT",
-                        "context class and variable must be present together", SourceSpan.UNKNOWN);
-            }
-            Scope scope = new Scope();
-            OmgAs.Variable context = null;
-            if (contextClassKey != null) {
-                if (sm.clazz(contextClassKey) == null) {
-                    throw error("E_CONTEXT_CLASS", "classifier not found: " + contextClassKey,
-                            SourceSpan.UNKNOWN);
-                }
-                context = new OmgAs.Variable(SourceSpan.UNKNOWN, contextVariableName,
-                        OclType.clazz(contextClassKey), null);
-                scope.declare(context);
-            }
-            OmgAs.OclExpression body = parseExpression(scope);
-            if (!peek().isEnd()) {
-                throw error("E_PARSE", "unexpected trailing token '" + peek().text() + "'",
-                        peek().span());
-            }
-            return Result.success(new OmgAs.ExpressionInOcl(body.span(), body, context));
-        } catch (FrontendError error) {
-            return Result.failure(error.diagnostic());
         }
     }
 
@@ -370,32 +337,29 @@ final class OclFrontend {
         // Qualified navigation: e.r[q1, q2]
         if (peek().isSymbol("[")) {
             advance();
-            List<OmgAs.OclExpression> quals = new ArrayList<>();
-            if (!peek().isSymbol("]")) {
-                quals.add(parseExpression(scope));
-                while (peek().isSymbol(",")) {
-                    advance();
-                    quals.add(parseExpression(scope));
-                }
-            }
-            expectSymbol("]");
-            return resolution.resolveProperty(sp, receiver, name, quals);
+            return resolution.resolveProperty(sp, receiver, name, parseArguments(scope, "]"));
         }
         if (peek().isSymbol("(")) {
             advance();
-            List<OmgAs.OclExpression> args = new ArrayList<>();
-            if (!peek().isSymbol(")")) {
-                args.add(parseExpression(scope));
-                while (peek().isSymbol(",")) {
-                    advance();
-                    args.add(parseExpression(scope));
-                }
-            }
-            expectSymbol(")");
-            return resolution.resolveOperation(sp, receiver, name, args, dotCall);
+            return resolution.resolveOperation(sp, receiver, name,
+                    parseArguments(scope, ")"), dotCall);
         }
         // Bare name access: property or zero-arg operation
         return resolution.resolveProperty(sp, receiver, name, List.of());
+    }
+
+    /** Read a comma-separated argument list after its opening delimiter. */
+    private List<OmgAs.OclExpression> parseArguments(Scope scope, String closing) {
+        List<OmgAs.OclExpression> arguments = new ArrayList<>();
+        if (!peek().isSymbol(closing)) {
+            arguments.add(parseExpression(scope));
+            while (peek().isSymbol(",")) {
+                advance();
+                arguments.add(parseExpression(scope));
+            }
+        }
+        expectSymbol(closing);
+        return arguments;
     }
 
     private OmgAs.OclExpression parseIterator(SourceSpan sp, String name,
@@ -406,84 +370,52 @@ final class OclFrontend {
                     "iterator source must be Set or Bag, found " + source.type(), sp);
         }
         OclType elementType = source.type().elementType();
-        String varName = null;
-        OclType declared = null;
-        OmgAs.OclExpression body = null;
-        OmgAs.Variable iteratorVariable = null;
         if (peek().isSymbol("|")) {
             throw error("E_ARITY", "iterator requires a body", peek().span());
         }
-        // iteratorDeclaration: simpleName [':' type] '|' expression
-        if (peek().kind() == OclLexer.Kind.WORD) {
-            int save = idx;
-            String candidate = parseSimpleName();
-            if (peek().isSymbol(":")) {
-                advance();
-                declared = parseType();
-                expectSymbol("|");
-                varName = candidate;
-            } else if (peek().isSymbol("|")) {
-                expectSymbol("|");
-                varName = candidate;
-            } else {
-                // Not a declaration: parse the already-read token as the body
-                // of the zero-iterator shorthand (implicit `it`).  The old
-                // implementation restored the token index but then expected a
-                // second opening parenthesis, rejecting valid forms such as
-                // `xs->forAll(age >= 18)`.
-                idx = save;
-                Scope inner = scope.child();
-                iteratorVariable = new OmgAs.Variable(sp, "it", elementType, null);
-                inner.declare(iteratorVariable);
-                body = parseExpression(inner);
-                varName = "it";
-            }
-        } else {
+        if (peek().kind() != OclLexer.Kind.WORD) {
+            // Preserve the existing diagnostic for an invalid declaration/body start.
             expectSymbol("|");
-            varName = null;
         }
-        if (body == null && varName != null) {
-            OclType binder = declared == null ? elementType : declared;
-            if (declared != null && !typing.conforms(elementType, declared)) {
-                throw error("E_TYPE", "iterator binder type " + declared
+        int bodyStart = idx;
+        String candidate = parseSimpleName();
+        String varName = "it";
+        OclType binderType = elementType;
+        if (peek().isSymbol(":")) {
+            advance();
+            binderType = parseType();
+            expectSymbol("|");
+            varName = candidate;
+            if (!typing.conforms(elementType, binderType)) {
+                throw error("E_TYPE", "iterator binder type " + binderType
                         + " is not compatible with element type " + elementType, sp);
             }
-            Scope inner = scope.child();
-            iteratorVariable = new OmgAs.Variable(sp, varName, binder, null);
-            inner.declare(iteratorVariable);
-            body = parseExpression(inner);
-        } else if (body == null) {
-            // implicit iterator name `it`
-            Scope inner = scope.child();
-            iteratorVariable = new OmgAs.Variable(sp, "it", elementType, null);
-            inner.declare(iteratorVariable);
-            body = parseExpression(inner);
-            varName = "it";
+        } else if (peek().isSymbol("|")) {
+            advance();
+            varName = candidate;
+        } else {
+            // No declaration: the body uses the implicit iterator `it`.
+            idx = bodyStart;
         }
+        Scope inner = scope.child();
+        OmgAs.Variable iteratorVariable = new OmgAs.Variable(sp, varName, binderType, null);
+        inner.declare(iteratorVariable);
+        OmgAs.OclExpression body = parseExpression(inner);
         expectSymbol(")");
         OclType result;
-        if (name.equals("select") || name.equals("reject")) {
-            if (body.type() == null || !body.type().equals(OclType.BOOLEAN)) {
-                throw error("E_TYPE", name + " body must be Boolean", sp);
-            }
-            result = source.type();
-        } else if (name.equals("exists") || name.equals("forAll")) {
-            if (body.type() == null || !body.type().equals(OclType.BOOLEAN)) {
-                throw error("E_TYPE", name + " body must be Boolean", sp);
-            }
-            result = OclType.BOOLEAN;
-        } else if (name.equals("isUnique")) {
+        if (name.equals("collect") || name.equals("isUnique")) {
             if (body.type() == null || !body.type().isAtomic()) {
-                throw error("N_UNSUPPORTED_CONSTRUCT",
-                        "production isUnique extension requires an atomic body", sp);
+                throw error("N_UNSUPPORTED_CONSTRUCT", name.equals("isUnique")
+                        ? "production isUnique extension requires an atomic body"
+                        : "collect body must be atomic in OCL_val", sp);
             }
-            result = OclType.BOOLEAN;
+            result = name.equals("isUnique") ? OclType.BOOLEAN : OclType.bag(body.type());
         } else {
-            if (body.type() == null || !body.type().isAtomic()) {
-                throw error("N_UNSUPPORTED_CONSTRUCT",
-                        "collect body must be atomic in OCL_val", sp);
+            if (!OclType.BOOLEAN.equals(body.type())) {
+                throw error("E_TYPE", name + " body must be Boolean", sp);
             }
-            result = OclType.bag(body.type());
+            result = name.equals("select") || name.equals("reject")
+                    ? source.type() : OclType.BOOLEAN;
         }
         return new OmgAs.IteratorExp(sp, name, source, List.of(iteratorVariable), body, result);
     }
@@ -674,12 +606,6 @@ final class OclFrontend {
                 : OmgAs.OmgCollectionKind.BAG, coercedParts, type);
     }
 
-    // ---- resolution helpers ----------------------------------------------
-
-    /** Resolve once at E_SM and reject unrelated inherited declarations as ambiguous. */
-
-    // ---- typing helpers ---------------------------------------------------
-
     // ---- token helpers ----------------------------------------------------
 
     private OclLexer.Tok peek() {
@@ -759,8 +685,6 @@ final class OclFrontend {
         }
         return OclType.clazz(path);
     }
-
-    /** Parser control-flow carrier; never a runtime value. */
 
     /** Lexical scope: declaration lookup is by name but each binder is fresh. */
     static final class Scope {

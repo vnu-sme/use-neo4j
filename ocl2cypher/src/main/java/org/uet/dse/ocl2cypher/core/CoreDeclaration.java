@@ -4,7 +4,7 @@ import java.util.Objects;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 
 /**
- * A single declaration binder inside one {@link CoreUnit}.
+ * A single declaration binder inside one {@link CoreInvariant}.
  *
  * <p>Identity is reference equality of this object (callers may compare by
  * Java identity or by the stable per-unit counter). The visible surface name
@@ -15,8 +15,7 @@ public final class CoreDeclaration {
     public enum Kind {
         SELF,
         LET,
-        ITERATOR,
-        PARAMETER
+        ITERATOR
     }
 
     private final int id;

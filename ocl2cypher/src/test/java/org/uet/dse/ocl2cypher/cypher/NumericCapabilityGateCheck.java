@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.cypher;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import java.math.BigDecimal;
 import java.math.BigInteger;
 
@@ -22,15 +24,14 @@ public class NumericCapabilityGateCheck {
     }
 
     private static void check(QNode.QExpr expression, boolean accepted) {
-        var query = new QQuery(expression, null, QQuery.QResultShape.SCALAR,
-                QQuery.QueryMode.VALUE, expression.type, null, null, false);
+        var query = ExpressionChecks.invariant(expression, null, null);
         var result = Realization.realize(query, new GraphModel("numeric-test"),
                 CypherAst.Dialect.CYPHER_5);
         if (result.isSuccess() != accepted) {
             throw new AssertionError("Unexpected R result: " + result.diagnostics());
         }
         String expectedCode = expression.type.equals(OclType.REAL)
-                ? org.uet.dse.ocl2cypher.diagnostics.RuleId.R_REAL_EXACT_UNSUPPORTED
+                ? "R-REAL-EXACT-UNSUPPORTED"
                 : "R_NUMERIC_CAPABILITY";
         if (!accepted && !expectedCode.equals(result.primaryDiagnostic().code())) {
             throw new AssertionError("Wrong rejection: " + result.diagnostics());

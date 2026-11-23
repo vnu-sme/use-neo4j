@@ -1,11 +1,13 @@
 package org.uet.dse.ocl2cypher.core;
 
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
+
 import org.uet.dse.ocl2cypher.support.CapabilityEvidence;
 
 import java.math.BigInteger;
 import java.util.List;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.api.ValueQueryRequest;
+import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
 import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
@@ -117,7 +119,7 @@ public final class CoreWellFormednessCorpus {
         CoreDeclaration iterator = declaration(1, "x", CoreDeclaration.Kind.ITERATOR,
                 OclType.STRING);
         rejected += requireMalformed(schema, query(new CoreExpr.Iterator(S,
-                CoreExpr.IteratorKind.SELECT, CoreExpr.CollectionKind.SET,
+                CoreExpr.IteratorKind.SELECT,
                 new CoreExpr.CollectionLiteral(S, CoreExpr.CollectionKind.SET,
                         List.of(integer(1)), OclType.set(OclType.INTEGER)),
                 iterator, new CoreExpr.LiteralBoolean(S, true),
@@ -145,12 +147,12 @@ public final class CoreWellFormednessCorpus {
     }
 
     private static void requireWellFormed(SchemaModel schema, String source) {
-        var frontend = FrontendCompiler.compileValueQuery(
-                ValueQueryRequest.contextual(source, "Person"), schema);
+        var frontend = ExpressionChecks.parse(
+                Request.contextual(source, "Person"), schema);
         if (frontend.isFailure()) {
             throw new AssertionError(source + " frontend: " + frontend.diagnostics());
         }
-        var lowering = CoreLowering.lowerValueQuery(schema, frontend.value());
+        var lowering = ExpressionChecks.lower(schema, frontend.value());
         if (lowering.isFailure()) {
             throw new AssertionError(source + " lowering: " + lowering.diagnostics());
         }
@@ -158,7 +160,7 @@ public final class CoreWellFormednessCorpus {
         if (!errors.isEmpty()) throw new AssertionError(source + " Core WF: " + errors);
     }
 
-    private static int requireMalformed(SchemaModel schema, CoreQuery query) {
+    private static int requireMalformed(SchemaModel schema, ExpressionChecks.CoreExpression query) {
         List<CoreValidator.Error> errors = CoreValidator.validate(schema, query);
         if (errors.isEmpty()) throw new AssertionError("malformed Core tree was accepted: " + query);
         return 1;
@@ -173,11 +175,11 @@ public final class CoreWellFormednessCorpus {
         return new CoreDeclaration(id, name, kind, type);
     }
 
-    private static CoreQuery query(CoreExpr body) {
-        return new CoreQuery(null, null, body);
+    private static ExpressionChecks.CoreExpression query(CoreExpr body) {
+        return new ExpressionChecks.CoreExpression(null, null, body);
     }
 
-    private static CoreQuery contextual(CoreDeclaration self, CoreExpr body) {
-        return new CoreQuery("Person", self, body);
+    private static ExpressionChecks.CoreExpression contextual(CoreDeclaration self, CoreExpr body) {
+        return new ExpressionChecks.CoreExpression("Person", self, body);
     }
 }

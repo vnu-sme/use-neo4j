@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.graph.GraphTestObserver;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,7 +18,6 @@ import org.uet.dse.ocl2cypher.cypher.Realization;
 import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.graph.GraphObservation;
 import org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter;
 import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
@@ -124,13 +125,13 @@ class AssociationClassEndToEndTest {
         assertTrue(built.isSuccess(), () -> built.diagnostics().toString());
         GraphModel graph = built.value().graph();
 
-        assertEquals(List.of("rx"), GraphObservation.associationClassObjects(
+        assertEquals(List.of("rx"), GraphTestObserver.associationClassObjects(
                 graph, schema, "doctor", "Prescription", List.of()));
-        assertEquals(List.of("enrollment"), GraphObservation.associationClassObjects(
+        assertEquals(List.of("enrollment"), GraphTestObserver.associationClassObjects(
                 graph, schema, "doctor", "Enrollment", List.of()));
-        assertEquals(List.of("patient"), GraphObservation.linkTargets(
+        assertEquals(List.of("patient"), GraphTestObserver.linkTargets(
                 graph, schema, "doctor", "patient", false, List.of()));
-        assertEquals(List.of("trial"), GraphObservation.linkTargets(
+        assertEquals(List.of("trial"), GraphTestObserver.linkTargets(
                 graph, schema, "doctor", "trial", false, List.of()));
     }
 
@@ -191,7 +192,7 @@ class AssociationClassEndToEndTest {
 
         assertEquals(List.of("rx1", "rx2"), snapshot.associationClassObjects(
                 schema, "Prescription", "doctor1", List.of()));
-        assertEquals(List.of("rx1", "rx2"), GraphObservation.associationClassObjects(
+        assertEquals(List.of("rx1", "rx2"), GraphTestObserver.associationClassObjects(
                 graph, schema, "doctor1", "Prescription", List.of()));
         String rx1Key = org.uet.dse.ocl2cypher.graph.GraphKey.object("medical", "rx1");
         assertEquals("ASSOCIATION_CLASS_OBJECT", graph.node(rx1Key).observationRole());
@@ -259,7 +260,7 @@ class AssociationClassEndToEndTest {
         String database = requiredEnvironment("NEO4J_DB");
         String user = requiredEnvironment("NEO4J_USER");
         String password = requiredEnvironment("NEO4J_PASSWORD");
-        var request = new Neo4jExecutionAdapter.ExecutionRequest(artifact.value(),
+        var request = new Neo4jExecutionAdapter.ExecutionRequest(Serializer.serialize(artifact.value()),
                 graph.value().graph(), uri, database, user, password, Map.of());
         var execution = Neo4jExecutionAdapter.executeWithMaterializedGraph(request);
         assertTrue(execution.isSuccess(), () -> "Neo4j: " + execution.diagnostics());

@@ -25,10 +25,7 @@ public sealed interface Result<T> permits Result.Success, Result.Failure {
     }
 
     static <T> Result<T> failure(List<Diagnostic> diagnostics) {
-        if (diagnostics.isEmpty()) {
-            throw new IllegalArgumentException("a Failure requires at least one diagnostic");
-        }
-        return new Failure<>(List.copyOf(diagnostics));
+        return new Failure<>(diagnostics);
     }
 
     static <T> Result<T> failure(Stage stage, String code, String message) {

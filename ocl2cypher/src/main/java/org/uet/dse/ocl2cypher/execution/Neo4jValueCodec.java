@@ -3,6 +3,7 @@ package org.uet.dse.ocl2cypher.execution;
 import java.util.*;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.CypherArtifacts;
+import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
 import org.uet.dse.ocl2cypher.graph.GraphKey;
 import org.uet.dse.ocl2cypher.graph.GraphObservation;
@@ -11,171 +12,19 @@ import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
 import org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter.ExecutionResult;
 
-/** Physical parameters and tagged results; no connection or graph writes. */
+/** Physical parameters and violation-ID results; no connection or graph writes. */
 final class Neo4jValueCodec {
     private Neo4jValueCodec() { }
 
     static ExecutionResult decodeRecords(List<org.neo4j.driver.Record> records,
-                                                   CypherAst.ResultContract contract,
-                                                   CypherAst.GeneratedArtifact artifact) {
-        if (contract.shape() == CypherAst.ResultShape.IDS) {
-            List<String> ids = new ArrayList<>();
-            for (var record : records) {
-                String id = record.get(contract.resultVariable()).asString(null);
-                if (id != null) {
-                    ids.add(id);
-                }
-            }
-            Collections.sort(ids);
-            return new ExecutionResult(List.copyOf(ids), null, artifact);
+                                           CypherAst.ResultContract contract) {
+        List<String> ids = new ArrayList<>();
+        for (var record : records) {
+            String id = record.get(contract.resultVariable()).asString(null);
+            if (id != null) ids.add(id);
         }
-        if (records.size() != 1) {
-            throw new IllegalArgumentException("VALUE query must return exactly one row, found "
-                    + records.size());
-        }
-        Object raw = records.get(0).get(contract.resultVariable()).asObject();
-        OclValue decoded = decodeTagged(raw, parseTypeTag(contract.elementTypeTag()));
-        return new ExecutionResult(List.of(), decoded, artifact);
-    }
-
-    /** Decode the tagged carrier returned by R/S without collapsing bottom into null/empty. */
-    static OclValue decodeTagged(Object raw, OclType expectedType) {
-        if (!(raw instanceof Map<?, ?> map)) {
-            throw new IllegalArgumentException("tagged OCL value must be a map");
-        }
-        Object bottomRaw = map.get("__oclBottom");
-        if (!(bottomRaw instanceof Boolean bottom)) {
-            throw new IllegalArgumentException("tagged OCL value lacks Boolean __oclBottom");
-        }
-        Object encodedTypeRaw = map.get(CypherArtifacts.OCL_TYPE);
-        if (!(encodedTypeRaw instanceof String encodedType)) {
-            throw new IllegalArgumentException("tagged OCL value lacks String __oclType");
-        }
-        String expectedTag = CypherArtifacts.carrierTypeTag(expectedType, bottom);
-        if (!expectedTag.equals(encodedType)) {
-            throw new IllegalArgumentException("tagged type mismatch: expected " + expectedTag
-                    + ", found " + encodedType);
-        }
-        if (bottom) {
-            if (expectedType.isCollection()) {
-                requireExactCarrierKeys(map, Set.of(CypherArtifacts.OCL_BOTTOM,
-                        CypherArtifacts.OCL_KIND, CypherArtifacts.OCL_TYPE,
-                        CypherArtifacts.OCL_ITEMS));
-                String expectedKind = expectedType.kind() == OclType.Kind.SET ? "SET" : "BAG";
-                if (!expectedKind.equals(map.get(CypherArtifacts.OCL_KIND))) {
-                    throw new IllegalArgumentException("bottom collection kind mismatch");
-                }
-                Object rawItems = map.get(CypherArtifacts.OCL_ITEMS);
-                if (!(rawItems instanceof List<?> items) || !items.isEmpty()) {
-                    throw new IllegalArgumentException(
-                            "bottom collection must have empty __oclItems");
-                }
-            } else {
-                requireExactCarrierKeys(map, Set.of(CypherArtifacts.OCL_BOTTOM,
-                        CypherArtifacts.OCL_TYPE, CypherArtifacts.OCL_VALUE));
-                if (map.get(CypherArtifacts.OCL_VALUE) != null) {
-                    throw new IllegalArgumentException(
-                            "bottom scalar must have null __oclValue");
-                }
-            }
-            return new OclValue.BottomValue(expectedType);
-        }
-        if (expectedType.isCollection()) {
-            requireExactCarrierKeys(map, Set.of(CypherArtifacts.OCL_BOTTOM,
-                    CypherArtifacts.OCL_KIND, CypherArtifacts.OCL_TYPE,
-                    CypherArtifacts.OCL_ITEMS));
-            String expectedKind = expectedType.kind() == OclType.Kind.SET ? "SET" : "BAG";
-            if (!expectedKind.equals(map.get(CypherArtifacts.OCL_KIND))) {
-                throw new IllegalArgumentException("tagged collection kind mismatch");
-            }
-            Object rawItems = map.get(CypherArtifacts.OCL_ITEMS);
-            if (!(rawItems instanceof List<?> items)) {
-                throw new IllegalArgumentException("tagged collection lacks __oclItems list");
-            }
-            List<OclValue> decoded = items.stream()
-                    .map(item -> decodeTagged(item, expectedType.elementType()))
-                    .toList();
-            if (expectedType.kind() == OclType.Kind.SET) {
-                requireUniqueSetItems(decoded,
-                        "tagged Set contains a duplicate under typed OCL equality");
-                return new OclValue.SetValue(expectedType, decoded);
-            }
-            return new OclValue.BagValue(expectedType, decoded);
-        }
-        requireExactCarrierKeys(map, Set.of(CypherArtifacts.OCL_BOTTOM,
-                CypherArtifacts.OCL_TYPE, CypherArtifacts.OCL_VALUE));
-        Object payload = map.get(CypherArtifacts.OCL_VALUE);
-        if (payload == null) {
-            throw new IllegalArgumentException("defined tagged value has null payload");
-        }
-        return switch (expectedType.kind()) {
-            case BOOLEAN -> {
-                if (!(payload instanceof Boolean value)) {
-                    throw new IllegalArgumentException("Boolean payload expected");
-                }
-                yield new OclValue.BooleanValue(OclType.BOOLEAN,
-                        value ? OclValue.BooleanValue.Bool3.TRUE
-                                : OclValue.BooleanValue.Bool3.FALSE);
-            }
-            case INTEGER -> {
-                if (payload instanceof java.math.BigInteger bi) {
-                    if (bi.compareTo(java.math.BigInteger.valueOf(Long.MIN_VALUE)) < 0
-                            || bi.compareTo(java.math.BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
-                        throw new IllegalArgumentException(
-                                "Integer payload lies outside signed Cypher INT64");
-                    }
-                    yield new OclValue.IntegerValue(bi);
-                }
-                if (payload instanceof Long || payload instanceof Integer
-                        || payload instanceof Short || payload instanceof Byte) {
-                    yield new OclValue.IntegerValue(
-                            java.math.BigInteger.valueOf(((Number) payload).longValue()));
-                }
-                throw new IllegalArgumentException(
-                        "Integer payload must be an integral type, found "
-                                + payload.getClass().getSimpleName() + ": " + payload);
-            }
-            case REAL -> {
-                if (payload instanceof java.math.BigDecimal bd) {
-                    requireExactFiniteBinary64(bd);
-                    yield new OclValue.RealValue(bd);
-                }
-                if (payload instanceof Double d) {
-                    if (!Double.isFinite(d)) {
-                        throw new IllegalArgumentException(
-                                "Real payload must be finite, found " + d);
-                    }
-                    requireExactFiniteBinary64(java.math.BigDecimal.valueOf(d));
-                    yield new OclValue.RealValue(java.math.BigDecimal.valueOf(d));
-                }
-                if (payload instanceof Float f) {
-                    if (!Float.isFinite(f)) {
-                        throw new IllegalArgumentException(
-                                "Real payload must be finite, found " + f);
-                    }
-                    java.math.BigDecimal value = java.math.BigDecimal.valueOf(f.doubleValue());
-                    requireExactFiniteBinary64(value);
-                    yield new OclValue.RealValue(value);
-                }
-                throw new IllegalArgumentException(
-                        "Real payload must be Double/Float/BigDecimal, found "
-                                + payload.getClass().getSimpleName() + ": " + payload);
-            }
-            case STRING -> {
-                if (!(payload instanceof String value)) {
-                    throw new IllegalArgumentException("String payload expected");
-                }
-                yield new OclValue.StringValue(value);
-            }
-            case CLASS -> {
-                if (!(payload instanceof String value) || value.isEmpty()) {
-                    throw new IllegalArgumentException(
-                            "Object payload must be a non-empty stable id");
-                }
-                yield new OclValue.ObjectValue(expectedType, value);
-            }
-            case SET, BAG -> throw new IllegalStateException("collection handled above");
-        };
+        Collections.sort(ids);
+        return new ExecutionResult(List.copyOf(ids));
     }
 
     private static void requireUniqueSetItems(List<OclValue> items, String message) {
@@ -185,13 +34,6 @@ final class Neo4jValueCodec {
                     throw new IllegalArgumentException(message);
                 }
             }
-        }
-    }
-
-    private static void requireExactCarrierKeys(Map<?, ?> map, Set<String> expected) {
-        if (!map.keySet().equals(expected)) {
-            throw new IllegalArgumentException("tagged carrier keys mismatch: expected "
-                    + expected + ", found " + map.keySet());
         }
     }
 
@@ -217,8 +59,7 @@ final class Neo4jValueCodec {
         }
         // CypherArtifacts uses the compact Class:<key> spelling for tagged
         // object values.  Accept it here as well as the parenthesized spelling
-        // used by older artifacts, otherwise VALUE decoding of object results
-        // would fail even though the generated query is semantically valid.
+        // used by older parameter declarations.
         if (tag.startsWith("Class:") && tag.length() > "Class:".length()) {
             return OclType.clazz(tag.substring("Class:".length()));
         }
@@ -236,15 +77,15 @@ final class Neo4jValueCodec {
         throw new IllegalArgumentException("unsupported result type tag: " + tag);
     }
 
-    static Map<String, Object> buildParamMap(CypherAst.GeneratedArtifact artifact,
+    static Map<String, Object> buildParamMap(Serializer.Serialized serialized,
                                              Map<String, Object> extra) {
-        return buildParamMap(artifact, extra, null);
+        return buildParamMap(serialized, extra, null);
     }
 
-    static Map<String, Object> buildParamMap(CypherAst.GeneratedArtifact artifact,
+    static Map<String, Object> buildParamMap(Serializer.Serialized serialized,
                                              Map<String, Object> extra,
                                              GraphModel graph) {
-        return buildParamMap(artifact.parameters(), extra, graph);
+        return buildParamMap(serialized.parameters(), extra, graph);
     }
 
     static Map<String, Object> buildParamMap(

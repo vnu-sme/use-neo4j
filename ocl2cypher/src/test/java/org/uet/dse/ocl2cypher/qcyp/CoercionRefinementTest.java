@@ -51,7 +51,7 @@ class CoercionRefinementTest {
     @Test
     void classUpcastPreservesStableIdentityAndRetagsBottom() {
         CoreDeclaration value = new CoreDeclaration(1, "value",
-                CoreDeclaration.Kind.PARAMETER, OclType.clazz("Child"));
+                CoreDeclaration.Kind.SELF, OclType.clazz("Child"));
         CoreExpr.Coerce upcast = new CoreExpr.Coerce(S,
                 CoreExpr.CoercionKind.CLASS_UPCAST, OclType.clazz("Child"),
                 new CoreExpr.Variable(S, value), OclType.clazz("Parent"));

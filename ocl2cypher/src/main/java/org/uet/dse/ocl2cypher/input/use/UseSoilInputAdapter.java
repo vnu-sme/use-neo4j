@@ -118,7 +118,7 @@ public final class UseSoilInputAdapter {
                         + checked.primaryDiagnostic().message());
             }
             return Result.success(new ModelInputBundle(useFile, soilFile,
-                    schema, snapshot, invariants));
+                    schema, snapshot, invariants, checked.value()));
         } catch (IOException | RuntimeException e) {
             String message = e.getMessage() == null ? e.getClass().getSimpleName()
                     : e.getMessage();

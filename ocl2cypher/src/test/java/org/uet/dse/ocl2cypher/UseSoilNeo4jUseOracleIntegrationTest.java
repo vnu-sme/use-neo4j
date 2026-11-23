@@ -73,9 +73,7 @@ class UseSoilNeo4jUseOracleIntegrationTest {
                                 session, compiled.value().graph().graph());
                         materialized = true;
                     }
-                    var executed = Neo4jExecutionAdapter.execute(
-                            session, compiled.value().cypherAst(), Map.of(),
-                            compiled.value().graph().graph());
+                    var executed = Neo4jExecutionAdapter.execute(session, compiled.value().serializedCypher(), Map.of(), compiled.value().graph().graph());
                     assertTrue(executed.isSuccess(), () -> invariant.name() + ": "
                             + executed.diagnostics());
                     assertEquals(useOracle.violationsFor(invariant.name()),
