@@ -13,5 +13,6 @@ session UML_OCL_Graph_Verification = HOL +
     Adequacy
     OclSourceCorrectness
     CypherSemantics
+    OclCypherCorrectness
     Example
     OclSourceExamples

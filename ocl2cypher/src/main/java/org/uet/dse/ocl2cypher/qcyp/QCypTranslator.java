@@ -23,13 +23,9 @@ public final class QCypTranslator {
     /** Translate one invariant to its violation-ID query. */
     public static Result<QQuery> translate(CoreInvariant invariant) {
         try {
-            QNode.QExpr body = NormQ.normalizeExpr(transE(invariant.body()));
+            QNode.QExpr body = transE(invariant.body());
             QQuery query = QOptimizer.optimize(new QQuery(body,
                     invariant.contextClassKey(), invariant.selfVariable()));
-            List<QValidator.Error> errors = QValidator.validate(query);
-            if (!errors.isEmpty()) {
-                throw new IllegalStateException("T_QCYP_WELL_FORMEDNESS: " + errors);
-            }
             return Result.success(query);
         } catch (IllegalArgumentException | IllegalStateException e) {
             return Result.failure(Stage.T_G, "T_G_SYNTAX", e.getMessage());
@@ -95,10 +91,7 @@ public final class QCypTranslator {
             return new QNode.QExpr.Coerce(cc.span, cc.kind, cc.sourceType, src, cc.type());
         }
         if (e instanceof CoreExpr.AllInstances ai) {
-            QNode.QPlan scan = new QNode.QPlan.ScanClass(ai.span, ai.classKey,
-                    new CoreDeclaration(0, ai.classKey, CoreDeclaration.Kind.ITERATOR,
-                            OclType.clazz(ai.classKey)));
-            return new QNode.QExpr.Materialize(ai.span, scan);
+            return new QNode.QExpr.Materialize(ai.span, transP(ai));
         }
         if (e instanceof CoreExpr.TypeTest tt) {
             QNode.QExpr src = transE(tt.source);
@@ -131,12 +124,12 @@ public final class QCypTranslator {
     private static QNode.QExpr transIteratorAsExpr(CoreExpr.Iterator it) {
         return switch (it.iteratorKind) {
             case EXISTS -> {
-                QNode.QPlan src = asPlanTranslate(it.source);
+                QNode.QPlan src = transP(it.source);
                 QNode.QExpr pred = transE(it.body);
                 yield new QNode.QExpr.Exists3(it.span, src, it.iterator, pred);
             }
             case FORALL -> {
-                QNode.QPlan src = asPlanTranslate(it.source);
+                QNode.QPlan src = transP(it.source);
                 QNode.QExpr pred = transE(it.body);
                 yield new QNode.QExpr.ForAll3(it.span, src, it.iterator, pred);
             }
@@ -153,7 +146,7 @@ public final class QCypTranslator {
      */
     private static QNode.QExpr translateIsUnique(CoreExpr.Iterator it) {
         QNode.QPlan collected = new QNode.QPlan.Collect(it.span,
-                asPlanTranslate(it.source), it.iterator, transE(it.body));
+                transP(it.source), it.iterator, transE(it.body));
         QNode.QExpr allImages = new QNode.QExpr.Materialize(it.span, collected);
         QNode.QExpr distinctImages = new QNode.QExpr.Materialize(it.span,
                 new QNode.QPlan.Distinct(it.span, collected));
@@ -184,7 +177,7 @@ public final class QCypTranslator {
     }
 
     static QNode.QPlan translateIteratorAsPlan(CoreExpr.Iterator it) {
-        QNode.QPlan src = asPlanTranslate(it.source);
+        QNode.QPlan src = transP(it.source);
         return switch (it.iteratorKind) {
             case SELECT -> new QNode.QPlan.Filter(it.span, src, it.iterator, transE(it.body), true);
             case REJECT -> new QNode.QPlan.Filter(it.span, src, it.iterator, transE(it.body), false);
@@ -192,16 +185,6 @@ public final class QCypTranslator {
             case EXISTS, FORALL, IS_UNIQUE -> throw new IllegalStateException(
                     "exists/forAll/isUnique translate as QExpr, not as a plan");
         };
-    }
-
-    private static QNode.QPlan asPlanTranslate(CoreExpr source) {
-        if (source instanceof CoreExpr.Navigation
-                || source instanceof CoreExpr.AssociationClassNavigation
-                || source instanceof CoreExpr.AllInstances
-                || source instanceof CoreExpr.Iterator) {
-            return transP(source);
-        }
-        return new QNode.QPlan.FromCollection(source.span, transE(source));
     }
 
     private static QNode.QPlan planForNavigation(CoreExpr.Navigation nav) {

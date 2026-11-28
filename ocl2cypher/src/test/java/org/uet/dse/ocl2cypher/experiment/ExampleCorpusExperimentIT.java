@@ -34,6 +34,7 @@ import org.uet.dse.ocl2cypher.cypher.CypherAstWellFormednessValidator;
 import org.uet.dse.ocl2cypher.input.SourceInvariant;
 import org.uet.dse.ocl2cypher.input.UseSoilInput;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
+import org.uet.dse.ocl2cypher.qcyp.QValidator;
 
 /**
  * Reproducible finite experiment over the USE/SOIL subjects in {@code example}.
@@ -282,6 +283,10 @@ final class ExampleCorpusExperimentIT {
                     if (expectedRejection != null) {
                         failures.add(experimentKey + ": expected rejection "
                                 + expectedRejection + " but compilation succeeded");
+                    }
+                    var qErrors = QValidator.validate(compiled.value().query());
+                    if (!qErrors.isEmpty()) {
+                        throw new IllegalStateException("Q postcondition: " + qErrors);
                     }
                     CypherAstWellFormednessValidator.validate(compiled.value().cypherAst());
                     admitted++;

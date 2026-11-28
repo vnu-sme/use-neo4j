@@ -522,7 +522,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
             public final boolean associationClass;
             public final boolean viaAssociationClass;
             public final List<QExpr> qualifiers;
-            public final OclType elementType;
 
             public NavigateMany(SourceSpan span, QExpr source, String associationKey,
                                 String roleName, List<QExpr> qualifiers, OclType elementType) {
@@ -556,7 +555,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.associationClass = associationClass;
                 this.viaAssociationClass = viaAssociationClass;
                 this.qualifiers = List.copyOf(qualifiers);
-                this.elementType = collectionType.elementType();
             }
 
             @Override public QKind kind() { return QKind.NAVIGATE_MANY; }

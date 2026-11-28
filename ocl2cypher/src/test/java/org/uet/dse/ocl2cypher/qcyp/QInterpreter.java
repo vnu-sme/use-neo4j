@@ -243,7 +243,7 @@ public final class QInterpreter {
                             ((OclValue.ObjectValue) src).stableId(), nav.roleName,
                             nav.reverse, qualifierValues);
             for (String tid : targets) {
-                r.add(new OclValue.ObjectValue(nav.elementType, tid));
+                r.add(new OclValue.ObjectValue(nav.type.elementType(), tid));
             }
             return r;
         }

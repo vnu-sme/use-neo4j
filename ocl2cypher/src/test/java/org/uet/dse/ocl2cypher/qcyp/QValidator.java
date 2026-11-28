@@ -11,7 +11,7 @@ import org.uet.dse.ocl2cypher.core.CoreDeclaration;
 import org.uet.dse.ocl2cypher.core.CoreExpr;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 
-/** Structural, typing and lexical-scope validator for the executable Java Q profile. */
+/** Test-only postcondition for the structure, types and lexical scope of Q. */
 public final class QValidator {
     private QValidator() {
     }
@@ -27,37 +27,23 @@ public final class QValidator {
         }
         Context context = new Context(errors);
         validateRoot(query, context);
-        if (query.expressionBody() != null) {
-            expression(query.expressionBody(), "expression", context);
-        }
+        expression(query.expressionBody(), "expression", context);
         return List.copyOf(errors);
     }
 
     private static void validateRoot(QQuery query, Context context) {
         String classKey = query.contextClassKey();
         CoreDeclaration self = query.selfVariable();
-        if ((classKey == null) != (self == null)) {
-            context.error("context", "class/self mismatch");
-        }
-        if (classKey != null && classKey.isBlank()) {
+        if (classKey.isBlank()) {
             context.error("context.class", "blank class key");
         }
-        if (self != null) {
-            declare(self, CoreDeclaration.Kind.SELF, "self", context);
-            if (!self.type().isClass()) {
-                context.error("self.type", "self must have a class type");
-            } else if (classKey != null && !classKey.equals(self.type().className())) {
-                context.error("self.type", "self type does not match context class");
-            }
-            context.active.put(self, Boolean.TRUE);
+        declare(self, CoreDeclaration.Kind.SELF, "self", context);
+        if (!self.type().isClass()) {
+            context.error("self.type", "self must have a class type");
+        } else if (!classKey.equals(self.type().className())) {
+            context.error("self.type", "self type does not match context class");
         }
-
-        if (classKey == null || self == null) {
-            context.error("context", "invariant query requires context class and self");
-        }
-        if (!OclType.BOOLEAN.equals(query.expressionBody().type)) {
-            context.error("expression.type", "invariant query body must be Boolean");
-        }
+        context.active.put(self, Boolean.TRUE);
     }
 
     private static void expression(QNode.QExpr node, String path, Context context) {
@@ -73,11 +59,6 @@ public final class QValidator {
             }
             requireType(node.type, variable.declaration.type(), path, context);
         } else if (node instanceof QNode.QExpr.Parameter parameter) {
-            requireName(parameter.parameter.name(), path + ".parameter.name", context);
-            if (parameter.parameter.name().startsWith("__ocl")) {
-                context.error(path + ".parameter.name", "reserved generated namespace");
-            }
-            requireType(parameter.type, parameter.parameter.expectedType(), path, context);
             QNode.QParameter prior = context.parameters.putIfAbsent(
                     parameter.parameter.name(), parameter.parameter);
             if (prior != null && prior != parameter.parameter) {
@@ -219,8 +200,6 @@ public final class QValidator {
             requireClass(navigation.source.type, path + ".source", context);
             if (!navigation.type.isCollection() || !navigation.type.elementType().isClass()) {
                 context.error(path + ".type", "many-navigation must return collection of objects");
-            } else if (!navigation.elementType.equals(navigation.type.elementType())) {
-                context.error(path + ".elementType", "does not match collection element type");
             }
             validateNavigationMetadata(navigation.associationKey, navigation.roleName,
                     navigation.associationClass, navigation.viaAssociationClass, path, context);

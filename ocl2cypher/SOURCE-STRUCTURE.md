@@ -24,6 +24,7 @@ API: `UseSoilInput.load(usePath, soilPath)` hoặc `UseSoilInput.load(usePath, s
 | `frontend/OclTyping` | Conformance, join kiểu, coercion và suy kiểu collection rỗng. |
 | `frontend/FrontendError` | Diagnostic dùng chung cho parser, resolution và typing. |
 | `qcyp/QRewriter` | Duyệt Q theo cấu trúc và dựng lại các nhánh thay đổi; dùng chung cho chuẩn hóa, tối ưu và thay navigation. |
+| `src/test/.../qcyp/QValidator`, `QBatchTranslator` | Hậu kiểm Q và thử nghiệm batch; không đóng gói vào JAR runtime. |
 | `source/model/CapabilityMatrix` | Allowlist operation dùng tại runtime. |
 | `src/test/.../trace` | `Trace`, `TraceCollector`, `TracingCompiler` phục vụ kiểm thử chuỗi chuyển đổi; không đóng gói vào JAR runtime. |
 | `plugin/ui/Ocl2CypherDialog` | Điều phối tác vụ nạp graph, biên dịch, chạy query và hiển thị kết quả. |
@@ -75,7 +76,7 @@ Adapter kiểm thử cũ `oracle/UseOracleAdapter` đã bỏ vì không có nơi
 
 Các file datatype/validator còn tương đối dài được giữ theo cấu trúc phép duyệt hiện tại. Việc tách dựa trên trách nhiệm độc lập; không đặt giới hạn số dòng cứng cho mọi file.
 
-`QNode` là interface đóng cho hai họ `QExpr`/`QPlan`, cung cấp danh sách con và đếm tham chiếu theo identity. `NormQ` chỉ giữ luật chuẩn hóa, `QOptimizer` chỉ giữ luật tối ưu và các ranh giới scope; phần dựng lại node dùng chung ở `QRewriter`. Nhánh và danh sách con không đổi được giữ nguyên identity, tránh sao chép cây. Tham số trong `Realization` được tra theo tên bằng map, vẫn từ chối khai báo trùng tên nhưng khác kiểu hoặc giá trị.
+`QNode` là interface đóng cho hai họ `QExpr`/`QPlan`, cung cấp danh sách con và đếm tham chiếu theo identity. `QCypTranslator` sinh Q chuẩn rồi tối ưu, không hậu kiểm lại cây trong runtime. `QValidator` nằm trong `src/test/java`; helper kiểm thử và corpus thực nghiệm hậu kiểm Q sinh ra. `QBatchTranslator` cũng chỉ phục vụ kiểm thử. `NormQ` chuẩn hóa đầu vào Q dựng trực tiếp tại `Realization`; phần dựng lại node dùng chung ở `QRewriter`. Nhánh và danh sách con không đổi được giữ nguyên identity, tránh sao chép cây. Tham số trong `Realization` được tra theo tên bằng map, vẫn từ chối khai báo trùng tên nhưng khác kiểu hoặc giá trị.
 
 `GraphModel` dùng chỉ mục kề khi đọc `outgoing`/`incoming`, thay cho quét toàn bộ cạnh ở mỗi lần gọi. Chỉ mục được dựng lại sau `addRelationship` hoặc khi số cạnh thay đổi qua collection view hiện có. Thứ tự cạnh, các occurrence song song, self-loop và danh sách kết quả độc lập với graph được giữ nguyên.
 

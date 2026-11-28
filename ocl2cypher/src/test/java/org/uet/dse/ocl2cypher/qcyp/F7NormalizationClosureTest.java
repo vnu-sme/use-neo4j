@@ -49,12 +49,12 @@ class F7NormalizationClosureTest {
             assertSame(plan, new QRewriter().plan(plan),
                     "identity traversal must preserve every plan constructor");
             QNode.QPlan normalized = assertDoesNotThrow(
-                    () -> NormQ.normalizePlan(plan), plan.getClass().getSimpleName());
+                    () -> normalizePlan(plan), plan.getClass().getSimpleName());
             assertEquals(plan.type, normalized.type);
             assertEquals(plan.span, normalized.span);
             assertEquals(NormQ.structuralKey(normalized),
-                    NormQ.structuralKey(NormQ.normalizePlan(normalized)));
-            assertSame(normalized, NormQ.normalizePlan(normalized),
+                    NormQ.structuralKey(normalizePlan(normalized)));
+            assertSame(normalized, normalizePlan(normalized),
                     "a canonical plan must not be copied");
             assertCanonical(normalized);
         }
@@ -151,6 +151,11 @@ class F7NormalizationClosureTest {
                 new QNode.QPlan.Collect(S, source, iterator, integer(1)),
                 new QNode.QPlan.Distinct(S, source),
                 new QNode.QPlan.PlanLet(S, binder, integer(1), source));
+    }
+
+    private static QNode.QPlan normalizePlan(QNode.QPlan plan) {
+        return ((QNode.QExpr.Materialize) NormQ.normalizeExpr(
+                new QNode.QExpr.Materialize(plan.span, plan))).plan;
     }
 
     private static QNode.QExpr setLiteral() {

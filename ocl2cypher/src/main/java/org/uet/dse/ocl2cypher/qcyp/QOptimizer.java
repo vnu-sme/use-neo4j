@@ -134,9 +134,7 @@ public final class QOptimizer extends QRewriter {
     }
 
     private static int maxDeclarationId(QQuery query) {
-        int max = query.selfVariable() == null ? 0 : query.selfVariable().id();
-        if (query.expressionBody() != null) max = max(max, query.expressionBody());
-        return max;
+        return max(query.selfVariable().id(), query.expressionBody());
     }
 
     private static int max(int current, QNode node) {

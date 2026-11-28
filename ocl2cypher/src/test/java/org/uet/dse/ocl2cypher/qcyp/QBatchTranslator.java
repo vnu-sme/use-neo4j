@@ -10,7 +10,7 @@ import org.uet.dse.ocl2cypher.diagnostics.Diagnostic;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
 import org.uet.dse.ocl2cypher.diagnostics.Stage;
 
-/** Ordered, all-or-nothing Core-unit to Q-query batch boundary ({@code T_model}). */
+/** Test-only adapter for ordered, all-or-nothing Core-to-Q batch experiments. */
 public final class QBatchTranslator {
     private QBatchTranslator() {
     }
@@ -41,14 +41,12 @@ public final class QBatchTranslator {
         if (units == null) {
             return failure("T_BATCH_UNIT", "units must be present");
         }
-        List<BatchUnit> checkedUnits = new ArrayList<>(units.size());
-        for (BatchUnit unit : units) {
+        List<BatchUnit> sourceUnits = new ArrayList<>(units);
+        for (BatchUnit unit : sourceUnits) {
             if (unit == null) {
                 return failure("T_BATCH_UNIT", "batch contains a null unit");
             }
-            checkedUnits.add(unit);
         }
-        List<BatchUnit> sourceUnits = List.copyOf(checkedUnits);
         Set<String> identities = new HashSet<>();
         for (BatchUnit unit : sourceUnits) {
             if (!identities.add(unit.unitId())) {

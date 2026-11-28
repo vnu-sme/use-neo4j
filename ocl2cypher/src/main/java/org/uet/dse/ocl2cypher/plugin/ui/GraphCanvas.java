@@ -12,12 +12,12 @@ import static org.uet.dse.ocl2cypher.plugin.ui.WorkbenchStyle.*;
 
 /** An incremental view: painting and picking only visit the visible subgraph. */
 final class GraphCanvas extends JPanel {
-    private static final int WIDTH = 150, HEIGHT = 52, BATCH_SIZE = 32;
+    private static final int RADIUS = 44, BATCH_SIZE = 32;
     private static final String HELP = "Click node: show neighbours | Drag: move / pan | Wheel: zoom";
     private static final String[] ROLES = {"Class", "Attribute", "Object", "Value", "Model"};
     private static final Color[] COLORS = {
-            new Color(104, 172, 235), new Color(100, 200, 178),
-            new Color(232, 181, 105), new Color(186, 153, 226), MUTED
+            new Color(51, 102, 204), new Color(0, 128, 128),
+            new Color(204, 102, 0), new Color(128, 64, 160), MUTED
     };
 
     private static final class Vertex {
@@ -133,7 +133,7 @@ final class GraphCanvas extends JPanel {
         int columns = Math.max(1, (int) Math.ceil(Math.sqrt(keys.size()))), i = 0;
         for (String key : keys) {
             vertices.put(key, new Vertex(model.node(key),
-                    new Point2D.Double(i % columns * 230, i / columns * 150)));
+                    new Point2D.Double(i % columns * 230, i / columns * 190)));
             i++;
         }
         refreshVisibleEdges();
@@ -169,8 +169,7 @@ final class GraphCanvas extends JPanel {
             candidate.setLocation(centre.x + Math.cos(angle) * radius,
                     centre.y + Math.sin(angle) * radius * .8);
             overlaps = vertices.values().stream().anyMatch(vertex ->
-                    Math.abs(vertex.position.x - candidate.x) < WIDTH + 24
-                            && Math.abs(vertex.position.y - candidate.y) < HEIGHT + 30);
+                    vertex.position.distance(candidate) < 2 * RADIUS + 60);
             radius += 100;
         } while (overlaps);
         return candidate;
@@ -268,19 +267,22 @@ final class GraphCanvas extends JPanel {
             float x = (float) bounds.getX(), y = (float) bounds.getY();
             boolean active = entry.getKey().equals(selectedNode) || entry.getKey().equals(hoveredNode);
             Color color = COLORS[vertex.role];
-            Shape card = new RoundRectangle2D.Double(x, y, WIDTH, HEIGHT, 12, 12);
-            g.setColor(active ? SURFACE.brighter() : SURFACE);
-            g.fill(card);
-            g.setColor(active ? color : BORDER);
-            g.setStroke(new BasicStroke((float) ((active ? 1.8 : 1) / zoom)));
-            g.draw(card);
+            Shape circle = new Ellipse2D.Double(x, y, 2 * RADIUS, 2 * RADIUS);
+            if (active) {
+                g.setColor(SELECTION);
+                g.fill(new Ellipse2D.Double(x - 5, y - 5, 2 * RADIUS + 10, 2 * RADIUS + 10));
+            }
+            g.setColor(tint(color));
+            g.fill(circle);
             g.setColor(color);
-            g.fillRoundRect((int) x + 1, (int) y + 12, 3, HEIGHT - 24, 3, 3);
-            g.setFont(getFont().deriveFont(Font.PLAIN, 10f));
-            g.drawString(ROLES[vertex.role].toUpperCase(Locale.ROOT), x + 13, y + 17);
+            g.setStroke(new BasicStroke((float) ((active ? 2.4 : 1.6) / zoom)));
+            g.draw(circle);
             g.setColor(TEXT);
-            g.setFont(getFont().deriveFont(Font.BOLD, 13f));
-            g.drawString(elide(g, vertex.title, WIDTH - 26), x + 13, y + 37);
+            g.setFont(getFont().deriveFont(Font.BOLD, 11f));
+            String caption = elide(g, vertex.title, 2 * RADIUS - 8);
+            FontMetrics metrics = g.getFontMetrics();
+            g.drawString(caption, (float) (vertex.position.x - metrics.stringWidth(caption) / 2.0),
+                    (float) (vertex.position.y + metrics.getAscent() / 2.0 - 1));
         }
     }
 
@@ -288,7 +290,7 @@ final class GraphCanvas extends JPanel {
         refreshRoutes();
         for (Edge edge : routes) {
             boolean active = edge.relationship() == draggedEdge;
-            g.setColor(active ? ACCENT.brighter() : new Color(111, 122, 141));
+            g.setColor(active ? ACCENT : MUTED);
             g.setStroke(new BasicStroke((float) ((active ? 2 : 1.2) / zoom)));
             g.draw(edge.path());
             Point2D.Double tip = edge.tip();
@@ -327,8 +329,8 @@ final class GraphCanvas extends JPanel {
             Point2D.Double control, start, tip, caption;
             Shape path;
             if (source == target) {
-                start = new Point2D.Double(source.x - WIDTH / 2.0, source.y + 14);
-                tip = new Point2D.Double(start.x, source.y - 14);
+                start = new Point2D.Double(source.x - RADIUS * .7, source.y + RADIUS * .7);
+                tip = new Point2D.Double(start.x, source.y - RADIUS * .7);
                 double left = start.x - 100 - i * 36;
                 path = new CubicCurve2D.Double(start.x, start.y, left, start.y + 60, left, tip.y - 60, tip.x, tip.y);
                 control = new Point2D.Double(left, tip.y - 60);
@@ -369,6 +371,11 @@ final class GraphCanvas extends JPanel {
         g.drawString(elide(g, HELP, getWidth() - 24), 12, getHeight() - 10);
     }
 
+    /** Light fill derived from the role colour, so black captions stay readable. */
+    private static Color tint(Color c) {
+        return new Color(255 - (255 - c.getRed()) / 4, 255 - (255 - c.getGreen()) / 4, 255 - (255 - c.getBlue()) / 4);
+    }
+
     private static String elide(Graphics2D g, String text, int width) {
         if (g.getFontMetrics().stringWidth(text) <= width) return text;
         int end = text.length();
@@ -377,13 +384,13 @@ final class GraphCanvas extends JPanel {
     }
 
     private static Rectangle2D cardBounds(Point2D point) {
-        return new Rectangle2D.Double(point.getX() - WIDTH / 2.0, point.getY() - HEIGHT / 2.0, WIDTH, HEIGHT);
+        return new Rectangle2D.Double(point.getX() - RADIUS, point.getY() - RADIUS, 2 * RADIUS, 2 * RADIUS);
     }
 
     private static Point2D.Double boundary(Point2D.Double centre, Point2D.Double toward) {
         double dx = toward.x - centre.x, dy = toward.y - centre.y;
-        double scale = 1 / Math.max(1e-6, Math.max(Math.abs(dx) / (WIDTH / 2.0), Math.abs(dy) / (HEIGHT / 2.0)));
-        return new Point2D.Double(centre.x + dx * scale, centre.y + dy * scale);
+        double length = Math.max(1e-6, Math.hypot(dx, dy));
+        return new Point2D.Double(centre.x + dx / length * RADIUS, centre.y + dy / length * RADIUS);
     }
 
     private Point2D.Double screenToWorld(Point point) {
@@ -392,7 +399,7 @@ final class GraphCanvas extends JPanel {
 
     private String findNode(Point2D point) {
         for (Map.Entry<String, Vertex> entry : vertices.entrySet()) {
-            if (cardBounds(entry.getValue().position).contains(point)) return entry.getKey();
+            if (entry.getValue().position.distance(point) <= RADIUS) return entry.getKey();
         }
         return null;
     }

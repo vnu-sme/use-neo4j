@@ -41,19 +41,21 @@ public class Ocl2CypherDialog extends JDialog {
     private final JTextField user = field(Neo4jExecutionAdapter.DEFAULT_USER);
     private final JPasswordField password = passwordField();
     private final JLabel connectionStatus = smallLabel("Not connected");
-    private final JButton connect = button("Connect", true);
+    private final JButton connect = button("1. Connect", true);
     private final JTextField usePath = field("");
     private final JTextField soilPath = field("");
     private final JTextField oclPath = field("");
     private final JTextField invariantName = field("");
     private final JPanel invariantRows = panel(new GridBagLayout(), SURFACE);
 
-    private final JButton load = button("1. Load Graph", false);
-    private final JButton compile = button("2. Compile OCL", false);
-    private final JButton translate = button("Translate OCL", false);
-    private final JButton execute = button("3. Execute Query", true);
+    private final JButton load = button("2. Load Graph", true);
+    private final JButton translate = button("3. Generate Cypher", true);
+    private final JButton execute = button("4. Execute Query", true);
+    private final JButton copyCypher = button("Copy Cypher", false);
+    private final JButton exportCypher = button("Export Cypher\u2026", false);
+    private final JButton exportResult = button("Export Result\u2026", false);
 
-    private final JTextArea cypher = area(true, new Color(208, 216, 166));
+    private final JTextArea cypher = area(true, new Color(0, 0, 128));
     private final JTextArea resultText = area(false, TEXT);
     private final JTextArea statusText = area(false, TEXT);
     private final JLabel footerStatus = smallLabel("Ready");
@@ -91,10 +93,14 @@ public class Ocl2CypherDialog extends JDialog {
         add(footer(), BorderLayout.SOUTH);
         connect.addActionListener(e -> toggleConnection());
         load.addActionListener(e -> loadFiles());
-        compile.addActionListener(e -> compileSelected(false));
         translate.addActionListener(e -> compileSelected(true));
         execute.addActionListener(e -> executeQuery());
-        compile.setEnabled(false);
+        copyCypher.addActionListener(e -> copyDesktopCypher());
+        copyCypher.setToolTipText("Copy a self-contained query for Neo4j Desktop/Browser");
+        exportCypher.addActionListener(e -> exportDesktopCypher());
+        exportCypher.setToolTipText("Save the generated Cypher query to a file");
+        exportResult.addActionListener(e -> export(resultText.getText(), "result.txt", "txt"));
+        exportResult.setToolTipText("Save the USE / Neo4j comparison report to a file");
         translate.setEnabled(false);
         execute.setEnabled(false);
         load.setEnabled(false);
@@ -106,23 +112,13 @@ public class Ocl2CypherDialog extends JDialog {
 
     private JComponent topBar() {
         JPanel bar = panel(new BorderLayout(10, 0), WINDOW);
-        bar.setPreferredSize(new Dimension(100, 43));
-        bar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER));
-        JPanel nav = panel(new FlowLayout(FlowLayout.LEFT, 0, 0), WINDOW);
-        nav.add(nav("Connection", true)); nav.add(nav("Files", false)); nav.add(nav("Workflow", false));
-        JPanel actions = panel(new FlowLayout(FlowLayout.LEFT, 7, 6), WINDOW);
-        actions.add(connect); actions.add(load); actions.add(compile); actions.add(translate); actions.add(execute);
-        JPanel exports = panel(new FlowLayout(FlowLayout.RIGHT, 6, 6), WINDOW);
-        JButton exportCypher = button("Ex ↗", true);
-        exportCypher.setToolTipText("Export generated Cypher");
-        exportCypher.addActionListener(e -> exportDesktopCypher());
-        JButton exportResult = button("E↗", true);
-        exportResult.setToolTipText("Export comparison result");
-        exportResult.addActionListener(e -> export(resultText.getText(), "result.txt", "txt"));
-        exports.add(exportCypher); exports.add(exportResult);
-        JPanel right = panel(new BorderLayout(), WINDOW);
-        right.add(actions, BorderLayout.WEST); right.add(exports, BorderLayout.EAST);
-        bar.add(nav, BorderLayout.WEST); bar.add(right, BorderLayout.CENTER);
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER), BorderFactory.createEmptyBorder(2, 4, 2, 4)));
+        JPanel workflow = panel(new FlowLayout(FlowLayout.LEFT, 6, 4), WINDOW);
+        workflow.add(connect); workflow.add(load); workflow.add(translate); workflow.add(execute);
+        JPanel outputs = panel(new FlowLayout(FlowLayout.RIGHT, 6, 4), WINDOW);
+        outputs.add(copyCypher); outputs.add(exportCypher); outputs.add(exportResult);
+        bar.add(workflow, BorderLayout.WEST); bar.add(outputs, BorderLayout.EAST);
         return bar;
     }
 
@@ -147,18 +143,12 @@ public class Ocl2CypherDialog extends JDialog {
     private JComponent connectionCard() {
         JPanel content = panel(new GridBagLayout(), SURFACE);
         GridBagConstraints g = formGbc();
-        addRow(content, g, 0, "URI", uri, icon("⚙", "Connection settings"));
+        addRow(content, g, 0, "URI", uri, null);
         JPanel credentials = panel(new GridLayout(1, 3, 7, 0), SURFACE);
         credentials.add(labelled("Database", database)); credentials.add(labelled("User", user));
         credentials.add(labelled("Password", password));
         g.gridx = 0; g.gridy = 1; g.gridwidth = 3; g.weightx = 1; content.add(credentials, g);
-        JButton secondConnect = button("Connect", true);
-        secondConnect.addActionListener(e -> toggleConnection());
-        connect.addPropertyChangeListener("text", e -> secondConnect.setText(connect.getText()));
-        JPanel bottom = panel(new BorderLayout(7, 0), SURFACE);
-        bottom.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
-        bottom.add(secondConnect, BorderLayout.WEST); bottom.add(connectionStatus, BorderLayout.CENTER);
-        g.gridy = 2; content.add(bottom, g);
+        g.gridy = 2; g.insets = new Insets(6, 0, 0, 0); content.add(connectionStatus, g);
         return card("Neo4j Connection", null, content);
     }
 
@@ -167,25 +157,15 @@ public class Ocl2CypherDialog extends JDialog {
         GridBagConstraints g = formGbc();
         addRow(content, g, 0, "USE File", usePath, browse(usePath, "use"));
         addRow(content, g, 1, "SOIL File", soilPath, browse(soilPath, "soil"));
-        addRow(content, g, 2, "OCL File (optional)", oclPath, browse(oclPath, "ocl"));
-        JButton loadFiles = button("Load Graph into Neo4j", true); loadFiles.addActionListener(e -> loadFiles());
-        g.gridx = 0; g.gridy = 3; g.gridwidth = 3; g.insets = new Insets(7, 0, 0, 0); content.add(loadFiles, g);
+        addRow(content, g, 2, "OCL File", oclPath, browse(oclPath, "ocl"));
+        oclPath.setToolTipText("Optional: extra invariants in a separate .ocl file");
         return card("Input Files", null, content);
     }
 
     private JComponent invariantsCard() {
-        JPanel tools = panel(new FlowLayout(FlowLayout.RIGHT, 5, 0), SURFACE);
-        JButton add = button("Add", true), clear = button("Clear", false);
-        tools.add(add); tools.add(clear);
-        JPanel content = panel(new BorderLayout(0, 6), SURFACE);
-        JPanel name = panel(new BorderLayout(6, 0), SURFACE);
-        name.add(smallLabel("Name"), BorderLayout.WEST); name.add(invariantName, BorderLayout.CENTER);
-        content.add(name, BorderLayout.NORTH);
-        JScrollPane rows = scroll(invariantRows); rows.setBorder(BorderFactory.createLineBorder(BORDER));
-        content.add(rows, BorderLayout.CENTER);
-        add.addActionListener(e -> addInvariantByName());
-        clear.addActionListener(e -> { invariantName.setText(""); selectInvariant(null, ""); });
-        return card("Invariants", tools, content);
+        invariantRows.setBackground(EDITOR);
+        JScrollPane rows = scroll(invariantRows);
+        return card("Invariants", null, rows);
     }
 
     private JComponent centerColumn() {
@@ -199,7 +179,8 @@ public class Ocl2CypherDialog extends JDialog {
         JPanel tools = panel(new FlowLayout(FlowLayout.RIGHT, 4, 0), SURFACE);
         JButton schema = button("Schema", false);
         schema.setToolTipText("Return to the class overview");
-        JButton plus = icon("+", "Zoom in"), minus = icon("−", "Zoom out"), fit = icon("⛶", "Fit graph"), legend = icon("▽", "Toggle legend");
+        JButton plus = small("+", "Zoom in"), minus = small("\u2212", "Zoom out"),
+                fit = small("Fit", "Fit the graph to the view"), legend = small("Legend", "Show / hide the legend");
         schema.addActionListener(e -> graph.resetToSchema());
         plus.addActionListener(e -> graph.zoomBy(1.18)); minus.addActionListener(e -> graph.zoomBy(1 / 1.18));
         fit.addActionListener(e -> graph.fit()); legend.addActionListener(e -> graph.toggleLegend());
@@ -208,15 +189,8 @@ public class Ocl2CypherDialog extends JDialog {
     }
 
     private JComponent cypherCard() {
-        JPanel tools = panel(new FlowLayout(FlowLayout.RIGHT, 5, 0), SURFACE);
-        JButton format = button("Format Cypher", false), run = button("Run Query", true), copy = button("Copy", false);
-        format.addActionListener(e -> { if (!cypher.getText().isBlank()) cypher.setText(cypher.getText().strip() + "\n"); });
-        run.addActionListener(e -> executeQuery());
-        copy.setToolTipText("Copy a self-contained query for Neo4j Desktop/Browser");
-        copy.addActionListener(e -> copyDesktopCypher());
-        tools.add(format); tools.add(run); tools.add(copy);
         JScrollPane editor = scroll(cypher); editor.setRowHeaderView(new LineNumbers(cypher));
-        return card("Cypher Editor", tools, editor);
+        return card("Cypher Editor", null, editor);
     }
 
     private JComponent rightColumn() {
@@ -247,9 +221,10 @@ public class Ocl2CypherDialog extends JDialog {
         JPanel p = panel(new BorderLayout(), SURFACE_2);
         p.setPreferredSize(new Dimension(100, 27));
         p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, BORDER), BorderFactory.createEmptyBorder(4, 8, 4, 8)));
-        JPanel state = panel(new FlowLayout(FlowLayout.LEFT, 5, 0), SURFACE_2);
-        JLabel dot = new JLabel("●"); dot.setForeground(OK); state.add(dot); state.add(footerStatus);
-        p.add(state, BorderLayout.WEST); p.add(clock, BorderLayout.EAST); return p;
+        JPanel state = panel(new BorderLayout(5, 0), SURFACE_2);
+        JLabel dot = new JLabel("●"); dot.setForeground(OK);
+        state.add(dot, BorderLayout.WEST); state.add(footerStatus, BorderLayout.CENTER);
+        p.add(state, BorderLayout.CENTER); p.add(clock, BorderLayout.EAST); return p;
     }
 
     private void toggleConnection() {
@@ -280,7 +255,7 @@ public class Ocl2CypherDialog extends JDialog {
     private void disconnect() {
         ConnectedDriver c = driverRef.getAndSet(null); if (c != null) c.driver().close();
         materializedRef.set(null);
-        connect.setText("Connect"); connectionStatus.setText("Not connected"); connectionStatus.setForeground(ERROR_COLOR);
+        connect.setText("1. Connect"); connectionStatus.setText("Not connected"); connectionStatus.setForeground(ERROR_COLOR);
         load.setEnabled(false);
         execute.setEnabled(false);
         status("Disconnected from Neo4j. Reconnect and load the snapshot before executing Cypher.");
@@ -350,7 +325,7 @@ public class Ocl2CypherDialog extends JDialog {
                     materializedRef.set(new MaterializedGraph(connection, graphModel));
                     graph.setGraph(graphModel);
                     populateInvariants(prepared.input().invariants());
-                    compile.setEnabled(!prepared.input().invariants().isEmpty());
+                    translate.setEnabled(!prepared.input().invariants().isEmpty());
                     if (!prepared.input().invariants().isEmpty()) {
                         invariantName.setText(prepared.input().invariants().get(0).name());
                     }
@@ -364,7 +339,7 @@ public class Ocl2CypherDialog extends JDialog {
                             + "\nObjects: " + prepared.input().snapshot().objects().size()
                             + "   Links: " + prepared.input().snapshot().links().size()
                             + "\nInvariants: " + prepared.input().invariants().size());
-                    footerStatus.setText("Graph loaded in Neo4j — choose an invariant and compile OCL");
+                    footerStatus.setText("Graph loaded \u2014 select an invariant, then 3. Generate Cypher");
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     status("Neo4j materialization interrupted.");
@@ -419,12 +394,12 @@ public class Ocl2CypherDialog extends JDialog {
     private void executeQuery() {
         Serializer.Serialized serialized = serializedRef.get(); ConnectedDriver c = driverRef.get();
         LoadPreparation prepared = inputRef.get();
-        if (serialized == null || prepared == null) { warn("Compile and translate OCL first."); return; }
+        if (serialized == null || prepared == null) { warn("Generate Cypher first (3. Generate Cypher)."); return; }
         GraphBuilder.GraphBuildArtifact built = prepared.graph();
         if (c == null) { warn("Connect to Neo4j first."); return; }
         if (!isMaterialized(c, built.graph())) {
             execute.setEnabled(false);
-            warn("The loaded snapshot is not materialized in the current Neo4j connection. Click '1. Load Graph' first.");
+            warn("The loaded snapshot is not materialized in the current Neo4j connection. Click '2. Load Graph' first.");
             return;
         }
         if (!queryRunning.compareAndSet(false, true)) { status("A query is already running."); return; }
@@ -537,42 +512,35 @@ public class Ocl2CypherDialog extends JDialog {
     }
 
     private JPanel invariantRow(String name, boolean checked) {
-        JPanel row = panel(new GridBagLayout(), invariantRows.getComponentCount() % 2 == 0 ? SURFACE_2 : SURFACE);
-        GridBagConstraints g = new GridBagConstraints(); g.gridy = 0; g.insets = new Insets(3, 2, 3, 2);
-        JCheckBox check = new JCheckBox(); check.setSelected(checked); check.setBackground(row.getBackground());
-        check.addActionListener(e -> { if (check.isSelected()) selectInvariant(check, name); }); g.gridx = 0; row.add(check, g);
-        JLabel title = new JLabel(name); title.setForeground(TEXT); g.gridx = 1; g.weightx = 1; g.fill = GridBagConstraints.HORIZONTAL; row.add(title, g);
-        JButton c = tiny("Compile", true); c.addActionListener(e -> { check.setSelected(true); selectInvariant(check, name); compileSelected(false); });
-        g.gridx = 2; g.weightx = 0; g.fill = GridBagConstraints.NONE; row.add(c, g);
-        JButton remove = tiny("Remove", false); remove.addActionListener(e -> { invariantRows.remove(row); invariantRows.revalidate(); invariantRows.repaint(); });
-        g.gridx = 3; row.add(remove, g); return row;
+        JPanel row = panel(new BorderLayout(), EDITOR);
+        row.setBorder(BorderFactory.createEmptyBorder(1, 4, 1, 4));
+        JRadioButton choice = new JRadioButton(name, checked);
+        choice.setBackground(EDITOR); choice.setForeground(TEXT); choice.setFocusPainted(false);
+        choice.addActionListener(e -> selectInvariant(choice, name));
+        row.add(choice, BorderLayout.CENTER);
+        return row;
     }
 
-    private void selectInvariant(JCheckBox selected, String name) {
-        for (Component component : invariantRows.getComponents()) { JCheckBox box = checkbox(component); if (box != null && box != selected) box.setSelected(false); }
-        if (!name.isEmpty()) invariantName.setText(name); clearCompilation();
+    private void selectInvariant(JToggleButton selected, String name) {
+        for (Component component : invariantRows.getComponents()) {
+            JToggleButton box = choice(component);
+            if (box != null) box.setSelected(box == selected);
+        }
+        if (!name.equals(invariantName.getText())) { invariantName.setText(name); clearCompilation(); }
+        status("Selected invariant '" + name + "'. Next: 3. Generate Cypher.");
     }
 
-    private void addInvariantByName() {
-        String name = invariantName.getText().trim();
-        LoadPreparation prepared = inputRef.get();
-        ModelInputBundle input = prepared == null ? null : prepared.input();
-        if (input == null || input.invariants().stream().noneMatch(i -> i.name().equals(name))) { warn("The invariant name is not present in the loaded USE model."); return; }
-        GridBagConstraints g = new GridBagConstraints(); g.gridx = 0; g.gridy = Math.max(0, invariantRows.getComponentCount() - 1); g.weightx = 1; g.fill = GridBagConstraints.HORIZONTAL;
-        invariantRows.add(invariantRow(name, true), g, g.gridy); invariantRows.revalidate(); invariantRows.repaint();
-    }
-
-    private static JCheckBox checkbox(Component c) {
-        if (c instanceof JCheckBox box) return box;
-        if (c instanceof Container container) for (Component child : container.getComponents()) { JCheckBox found = checkbox(child); if (found != null) return found; }
+    private static JToggleButton choice(Component c) {
+        if (c instanceof JToggleButton box) return box;
+        if (c instanceof Container container) for (Component child : container.getComponents()) { JToggleButton found = choice(child); if (found != null) return found; }
         return null;
     }
 
     private void populateResults(List<String> ids) { resultModel.setRowCount(0); for (int i = 0; i < ids.size(); i++) resultModel.addRow(new Object[]{i + 1, ids.get(i), "Violation"}); }
     private void filter(String value) { try { resultSorter.setRowFilter(value.isBlank() ? null : RowFilter.regexFilter("(?i)" + value)); } catch (java.util.regex.PatternSyntaxException ignored) { } }
-    private void clearCompilation() { compilationRef.set(null); serializedRef.set(null); translate.setEnabled(false); execute.setEnabled(false); cypher.setText(""); resultText.setText(""); resultModel.setRowCount(0); }
-    private void clearLoaded() { inputRef.set(null); materializedRef.set(null); useEvaluationRef.set(null); compile.setEnabled(false); clearCompilation(); invariantRows.removeAll(); graph.setGraph(null); }
-    private void status(String value) { statusText.setText(value); statusText.setCaretPosition(statusText.getDocument().getLength()); }
+    private void clearCompilation() { compilationRef.set(null); serializedRef.set(null); execute.setEnabled(false); cypher.setText(""); resultText.setText(""); resultModel.setRowCount(0); }
+    private void clearLoaded() { inputRef.set(null); materializedRef.set(null); useEvaluationRef.set(null); translate.setEnabled(false); clearCompilation(); invariantRows.removeAll(); graph.setGraph(null); }
+    private void status(String value) { statusText.setText(value); statusText.setCaretPosition(statusText.getDocument().getLength()); footerStatus.setText(value.lines().findFirst().orElse("")); }
     private void busy(boolean yes) { setCursor(Cursor.getPredefinedCursor(yes ? Cursor.WAIT_CURSOR : Cursor.DEFAULT_CURSOR)); }
     private String diagnostics(Result<?> r) { return r.diagnostics().stream().map(Object::toString).reduce((a, b) -> a + "\n" + b).orElse("Unknown error"); }
     private static long elapsedMillis(long startNanos) { return (System.nanoTime() - startNanos) / 1_000_000L; }

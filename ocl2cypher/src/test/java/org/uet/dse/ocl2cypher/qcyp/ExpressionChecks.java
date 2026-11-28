@@ -72,12 +72,17 @@ public final class ExpressionChecks {
                 ? self(context) : expression.selfVariable();
         var predicate = new CoreExpr.Unary(expression.body().span,
                 CoreExpr.UnaryOp.OCL_IS_UNDEFINED, expression.body(), OclType.BOOLEAN);
-        return QCypTranslator.translate(new CoreInvariant("ExpressionProbe", context,
+        return translate(new CoreInvariant("ExpressionProbe", context,
                 self, predicate));
     }
 
     public static Result<QQuery> translate(CoreInvariant invariant) {
-        return QCypTranslator.translate(invariant);
+        var result = QCypTranslator.translate(invariant);
+        if (result.isSuccess()) {
+            var errors = QValidator.validate(result.value());
+            if (!errors.isEmpty()) throw new AssertionError("Q postcondition: " + errors);
+        }
+        return result;
     }
 
     public static QNode.QExpr expression(QQuery query) {

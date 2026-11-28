@@ -120,7 +120,7 @@ final class CollectionRealization {
             CypherQuery sub = new CypherQuery(List.of(
                     new MatchClause(navP, null),
                     new ReturnClause(nav.type.kind() == OclType.Kind.SET,
-                            List.of(new ProjectionItem(taggedObject(t, nav.elementType),
+                            List.of(new ProjectionItem(taggedObject(t, nav.type.elementType()),
                                     null)))),
                     true);
             return planValue(new CollectSubquery(sub),
@@ -247,7 +247,7 @@ final class CollectionRealization {
                 new MatchClause(pattern, null),
                 new ReturnClause(nav.type.kind() == OclType.Kind.SET,
                         List.of(new ProjectionItem(
-                                taggedObject(occurrence, nav.elementType), null)))),
+                                taggedObject(occurrence, nav.type.elementType()), null)))),
                 true);
         return planValue(new CollectSubquery(sub),
                 or(isBottom(source), owner.navigation.qualifierBottom(qualifierValues))).value();
@@ -270,7 +270,7 @@ final class CollectionRealization {
         CypherQuery sub = new CypherQuery(List.of(
                 new MatchClause(pattern, null),
                 new ReturnClause(nav.type.kind() == OclType.Kind.SET,
-                        List.of(new ProjectionItem(taggedObject(target, nav.elementType), null)))),
+                        List.of(new ProjectionItem(taggedObject(target, nav.type.elementType()), null)))),
                 true);
         return planValue(new CollectSubquery(sub),
                 or(isBottom(sourceValue), owner.navigation.qualifierBottom(qualifierValues))).value();

@@ -17,10 +17,6 @@ public final class NormQ {
         return NORMALIZER.expression(expression);
     }
 
-    public static QNode.QPlan normalizePlan(QNode.QPlan plan) {
-        return NORMALIZER.plan(plan);
-    }
-
     private static final QRewriter NORMALIZER = new QRewriter() {
         @Override public QNode.QExpr expression(QNode.QExpr expression) {
             QNode.QExpr e = super.expression(expression);
