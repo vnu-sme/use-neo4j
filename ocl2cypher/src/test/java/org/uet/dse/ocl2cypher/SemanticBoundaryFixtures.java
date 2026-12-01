@@ -1,17 +1,15 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.support.TestPipeline;
+
 import java.math.BigInteger;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Realization;
-import org.uet.dse.ocl2cypher.cypher.Serializer;
-import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
+import org.uet.dse.ocl2cypher.diagnostics.Result;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
 import org.uet.dse.ocl2cypher.qcyp.QNode;
 import org.uet.dse.ocl2cypher.runtime.OclType;
@@ -32,19 +30,7 @@ final class SemanticBoundaryFixtures {
     }
 
     static String realizeViolationText(String source, SchemaModel sm, Snapshot sn) {
-        var parsed = FrontendCompiler.compile(source, sm);
-        assertTrue(parsed.isSuccess(), () -> parsed.diagnostics().toString());
-        var doc = parsed.value().get(0);
-        var lowered = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(lowered.isSuccess(), () -> lowered.diagnostics().toString());
-        var translated = QCypTranslator.translate(lowered.value());
-        assertTrue(translated.isSuccess(), () -> translated.diagnostics().toString());
-        var graph = GraphBuilder.build(sm, sn);
-        assertTrue(graph.isSuccess(), () -> graph.diagnostics().toString());
-        var realized = Realization.realize(translated.value(), graph.value().graph(),
-                CypherAst.Dialect.CYPHER_5);
-        assertTrue(realized.isSuccess(), () -> realized.diagnostics().toString());
-        return Serializer.cypherText(realized.value());
+        return TestPipeline.compile(source, sm, sn).cypher();
     }
 
     /**
@@ -52,19 +38,7 @@ final class SemanticBoundaryFixtures {
      * domain.
      */
     static void expectNumericRejection(String source, SchemaModel sm, Snapshot sn) {
-        var parsed = FrontendCompiler.compile(source, sm);
-        assertTrue(parsed.isSuccess(), () -> parsed.diagnostics().toString());
-        var doc = parsed.value().get(0);
-        var lowered = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(lowered.isSuccess(), () -> lowered.diagnostics().toString());
-        var translated = QCypTranslator.translate(lowered.value());
-        assertTrue(translated.isSuccess(), () -> translated.diagnostics().toString());
-        var graph = GraphBuilder.build(sm, sn);
-        assertTrue(graph.isSuccess(), () -> graph.diagnostics().toString());
-        assertEquals(new java.util.TreeSet<>(org.uet.dse.ocl2cypher.api.CoreOracle.violationsOclEq(source, sm, sn)),
-                new java.util.TreeSet<>(QInterpreter.violations(sm, graph.value().graph(), lowered.value(), translated.value())), source);
-        var realized = Realization.realize(translated.value(), graph.value().graph(),
-                CypherAst.Dialect.CYPHER_5);
+        var realized = realizeAfterCoreQAgreement(source, sm, sn);
         assertFalse(realized.isSuccess(), () -> "expected certified numeric rejection: "
                 + realized.diagnostics());
         assertEquals("R_NUMERIC_CAPABILITY", realized.primaryDiagnostic().code(),
@@ -73,21 +47,19 @@ final class SemanticBoundaryFixtures {
     }
 
     static void expectRealRejection(String source, SchemaModel sm, Snapshot sn) {
-        var parsed = FrontendCompiler.compile(source, sm);
-        assertTrue(parsed.isSuccess(), () -> parsed.diagnostics().toString());
-        var doc = parsed.value().get(0);
-        var lowered = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(lowered.isSuccess(), () -> lowered.diagnostics().toString());
-        var translated = QCypTranslator.translate(lowered.value());
-        assertTrue(translated.isSuccess(), () -> translated.diagnostics().toString());
-        var graph = GraphBuilder.build(sm, sn);
-        assertTrue(graph.isSuccess(), () -> graph.diagnostics().toString());
-        assertEquals(new java.util.TreeSet<>(org.uet.dse.ocl2cypher.api.CoreOracle.violationsOclEq(source, sm, sn)),
-                new java.util.TreeSet<>(QInterpreter.violations(sm, graph.value().graph(), lowered.value(), translated.value())), source);
-        var realized = Realization.realize(translated.value(), graph.value().graph(), CypherAst.Dialect.CYPHER_5);
+        var realized = realizeAfterCoreQAgreement(source, sm, sn);
         assertFalse(realized.isSuccess(), () -> realized.diagnostics().toString());
         assertEquals("R-REAL-EXACT-UNSUPPORTED", realized.primaryDiagnostic().code());
         assertEquals(org.uet.dse.ocl2cypher.diagnostics.Stage.R, realized.primaryDiagnostic().stage());
+    }
+
+    /** Core and Q must agree before stage R is asked to realize the query. */
+    private static Result<CypherAst.GeneratedArtifact> realizeAfterCoreQAgreement(
+            String source, SchemaModel sm, Snapshot sn) {
+        var pipeline = TestPipeline.compile(source, sm, sn);
+        assertEquals(new java.util.TreeSet<>(org.uet.dse.ocl2cypher.api.CoreOracle.violationsOclEq(source, sm, sn)),
+                new java.util.TreeSet<>(QInterpreter.violations(sm, pipeline.graph(), pipeline.core(), pipeline.query())), source);
+        return Realization.realize(pipeline.query(), pipeline.graph(), CypherAst.Dialect.CYPHER_5);
     }
 
     static SchemaModel qualifiedSchema(boolean unique) {

@@ -1,19 +1,14 @@
 package org.uet.dse.ocl2cypher.cypher;
 
 import org.junit.jupiter.api.Test;
-import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
-import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
-import org.uet.dse.ocl2cypher.qcyp.QQuery;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
-import org.uet.dse.ocl2cypher.source.omg.OmgAs;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 import org.uet.dse.ocl2cypher.source.model.Snapshot;
 import org.uet.dse.ocl2cypher.source.model.UmlAssociation;
 import org.uet.dse.ocl2cypher.source.model.UmlAttribute;
 import org.uet.dse.ocl2cypher.source.model.UmlClass;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -51,20 +46,10 @@ class InvariantSerializationMatrixTest {
 
     private static void assertViolationRow(String ocl, String description,
                                            SchemaModel sm, Snapshot sn) {
-        var fe = FrontendCompiler.compile(ocl, sm);
-        assertTrue(fe.isSuccess(), () -> "frontend " + description + ": " + fe.diagnostics());
-        OmgAs.OmgDocument doc = fe.value().get(0);
-        var low = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(low.isSuccess(), () -> "lowering " + description + ": " + low.diagnostics());
-        var gb = GraphBuilder.build(sm, sn);
-        assertTrue(gb.isSuccess(), () -> "graph " + description + ": " + gb.diagnostics());
-        var q = QCypTranslator.translate(low.value());
-        assertTrue(q.isSuccess(), () -> "translate " + description + ": " + q.diagnostics());
-        var r = Realization.realize(q.value(), gb.value().graph(), CypherAst.Dialect.CYPHER_5);
-        assertTrue(r.isSuccess(), () -> "realize " + description + ": " + r.diagnostics());
-        CypherAstWellFormednessValidator.validate(r.value());
-        assertEquals(CypherAst.ResultShape.IDS, r.value().contract().shape());
-        String cypher = Serializer.cypherText(r.value());
+        var artifact = TestPipeline.compile(ocl, sm, sn).artifact();
+        CypherAstWellFormednessValidator.validate(artifact);
+        assertEquals(CypherAst.ResultShape.IDS, artifact.contract().shape(), description);
+        String cypher = Serializer.cypherText(artifact);
         Neo4jCypherParserGate.assertParses(cypher);
     }
 

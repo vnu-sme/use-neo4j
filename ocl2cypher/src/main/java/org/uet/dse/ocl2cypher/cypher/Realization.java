@@ -15,13 +15,12 @@ import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 import org.uet.dse.ocl2cypher.diagnostics.Stage;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
 import org.uet.dse.ocl2cypher.graph.Uml2GraphEncodingContract;
-import org.uet.dse.ocl2cypher.qcyp.NormQ;
 import org.uet.dse.ocl2cypher.qcyp.QNode;
 import org.uet.dse.ocl2cypher.qcyp.QQuery;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 
 /**
- * {@code R : Q_CYP → CypherAS}, factored as {@code R₀(Norm_Q(q))}.
+ * {@code R : Q_CYP → CypherAS}.
  *
  * <p>Realization is observer-driven and read-only: object typing goes through
  * {@code InstanceOf}, an attribute through the
@@ -64,7 +63,7 @@ public final class Realization {
                                                     CypherAst.Dialect dialect) {
         try {
             Realization r = new Realization(graph);
-            return Result.success(r.realizeViolations(NormQ.normalize(q), dialect));
+            return Result.success(r.realizeViolations(q, dialect));
         } catch (RealizeError e) {
             return Result.failure(Stage.R, e.code, e.getMessage());
         }
@@ -232,9 +231,7 @@ public final class Realization {
         } else if (type.equals(OclType.REAL)) {
             converted = new FunctionCall("toFloat", false, List.of(payload));
         }
-        return new CaseExpr(List.of(
-                new WhenThen(bottom, CypherArtifacts.bottomLiteral(type))),
-                CypherArtifacts.taggedScalar(type, converted));
+        return guarded(bottom, type, converted);
     }
 
     /** {@code let x = v in b}: bind the tagged value of v to χ(x), realize b. */
@@ -273,25 +270,13 @@ public final class Realization {
         }
         CypherExpr s = realizeExpr(co.source, ctx);
         return bindOnce("coerceSource", s, source -> switch (co.kind) {
-            case INTEGER_TO_REAL -> new CaseExpr(List.of(
-                    new WhenThen(isBottom(source), CypherArtifacts.bottomLiteral(co.type))),
-                    CypherArtifacts.taggedScalar(co.type,
-                            new FunctionCall("toFloat", false, List.of(payload(source)))));
-            case CLASS_UPCAST -> new CaseExpr(List.of(
-                    new WhenThen(isBottom(source), CypherArtifacts.bottomLiteral(co.type))),
-                    CypherArtifacts.taggedScalar(co.type, payload(source)));
+            case INTEGER_TO_REAL -> guarded(isBottom(source), co.type, new FunctionCall("toFloat", false, List.of(payload(source))));
+            case CLASS_UPCAST -> guarded(isBottom(source), co.type, payload(source));
             case COLLECTION_ELEMENT_COERCION -> {
                 String alias = fresh("coerceItem");
                 CypherExpr item = new VariableExpr(alias);
                 OclType targetElement = co.type.elementType();
-                CypherExpr converted = new CaseExpr(List.of(
-                        new WhenThen(isBottom(item),
-                                CypherArtifacts.bottomLiteral(targetElement))),
-                        CypherArtifacts.taggedScalar(targetElement,
-                                targetElement.equals(OclType.REAL)
-                                        ? new FunctionCall("toFloat", false,
-                                                List.of(payload(item)))
-                                        : payload(item)));
+                CypherExpr converted = guarded(isBottom(item), targetElement, payload(item));
                 CypherExpr mapped = new ListComprehension(alias,
                         new PropertyAccess(source, CypherArtifacts.OCL_ITEMS), null, converted);
                 yield new CaseExpr(List.of(
@@ -320,11 +305,6 @@ public final class Realization {
     }
 
     // ---- R_P : QPlan → occurrence list of tagged element maps ------------
-
-    /** A plan is one carrier so its items and whole-bottom flag share evaluation. */
-    record MaterializedPlan(CypherExpr value) {
-
-    }
 
     // ---- helpers ---------------------------------------------------------
 

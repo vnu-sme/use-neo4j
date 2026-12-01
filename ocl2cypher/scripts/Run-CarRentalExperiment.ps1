@@ -118,7 +118,7 @@ try {
         startedUtc=[DateTime]::UtcNow.ToString('o'); neo4jEnabled=[bool]$EnableNeo4j;
         neo4jVersionUserReported=$Neo4jVersion; expectedFrontendRejected=0; expectedNumericRejected=0;
         expectedCarRentalE2ECases=25; expectedMedicalE2ECases=36;
-        expectedFeatureMatrixLeafCases=61; expectedLiveComparisons=93} |
+        expectedFeatureMatrixLeafCases=66; expectedLiveComparisons=93} |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runDir 'manifest.json') -Encoding UTF8
     & mvn -version 2>&1 | Out-File -LiteralPath (Join-Path $runDir 'toolchain.txt') -Encoding UTF8
     $env:OCL2CYPHER_RUN_NEO4J_E2E = 'false'
@@ -131,8 +131,8 @@ try {
         $env:OCL2CYPHER_RUN_MEDICAL_E2E = 'true'
         Invoke-Gate 'neo4j-medical' @('-pl','ocl2cypher','-Dtest=MedicalNeo4jReplayTest','test') 'org.uet.dse.ocl2cypher.caseStudy.MedicalNeo4jReplayTest' 36
         $env:OCL2CYPHER_RUN_NEO4J_E2E = 'true'
-        Invoke-Gate 'neo4j-feature-matrix' @('-pl','ocl2cypher','-Dtest=Neo4jFeatureMatrixTest','test') 'org.uet.dse.ocl2cypher.Neo4jFeatureMatrixTest' 61
-        Invoke-Gate 'neo4j-association-class' @('-pl','ocl2cypher','-Dtest=AssociationClassEndToEndTest','test') 'org.uet.dse.ocl2cypher.AssociationClassEndToEndTest' 4
+        Invoke-Gate 'neo4j-feature-matrix' @('-pl','ocl2cypher','-Dtest=Neo4jFeatureMatrixTest','test') 'org.uet.dse.ocl2cypher.Neo4jFeatureMatrixTest' 66
+        Invoke-Gate 'neo4j-association-class' @('-pl','ocl2cypher','-Dtest=AssociationClassEndToEndTest','test') 'org.uet.dse.ocl2cypher.AssociationClassEndToEndTest' 5
         Invoke-Gate 'neo4j-smoke' @('-pl','ocl2cypher','-Dtest=Neo4jEndToEndTest','test') 'org.uet.dse.ocl2cypher.Neo4jEndToEndTest' 2
     }
     $after = Get-InputHashes

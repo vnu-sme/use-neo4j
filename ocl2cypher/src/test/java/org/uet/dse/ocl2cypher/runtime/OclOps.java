@@ -43,12 +43,12 @@ public final class OclOps {
     /* ---- equality (total) ---- */
 
     public static OclValue equal(OclValue a, OclValue b) {
-        return OclEquality.equal(a, b) == OclEquality.BoolKind.TRUE
+        return a.equals(b)
                 ? Boolean3.TRUE : Boolean3.FALSE;
     }
 
     public static OclValue notEqual(OclValue a, OclValue b) {
-        return OclEquality.equal(a, b) == OclEquality.BoolKind.TRUE
+        return a.equals(b)
                 ? Boolean3.FALSE : Boolean3.TRUE;
     }
 
@@ -183,7 +183,7 @@ public final class OclOps {
         }
         int c = 0;
         for (OclValue m : occurrences(coll)) {
-            if (OclEquality.equal(m, sought) == OclEquality.BoolKind.TRUE) {
+            if (m.equals(sought)) {
                 c++;
             }
         }
@@ -281,7 +281,7 @@ public final class OclOps {
 
     public static boolean occurs(OclValue coll, OclValue sought) {
         for (OclValue m : occurrences(coll)) {
-            if (OclEquality.equal(m, sought) == OclEquality.BoolKind.TRUE) {
+            if (m.equals(sought)) {
                 return true;
             }
         }

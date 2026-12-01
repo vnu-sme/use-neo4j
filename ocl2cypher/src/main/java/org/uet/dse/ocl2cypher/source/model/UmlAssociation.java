@@ -57,40 +57,13 @@ public final class UmlAssociation {
                           String targetRole,
                           int targetLower,
                           int targetUpper,
-                          List<?> qualifierDeclarations,
+                          List<UmlQualifier> qualifierDeclarations,
                           boolean ordered,
                           boolean unique) {
+        // Qualifiers of this short form belong to the target end.
         this(key, name, sourceClassKey, sourceRole, sourceLower, sourceUpper,
                 targetClassKey, targetRole, targetLower, targetUpper,
-                qualifierDeclarations,
-                qualifierDeclarations.isEmpty() ? QualifierEnd.NONE : QualifierEnd.TARGET,
-                ordered, unique, AssociationKind.ASSOCIATION);
-    }
-
-    public UmlAssociation(String key,
-                          String name,
-                          String sourceClassKey,
-                          String sourceRole,
-                          int sourceLower,
-                          int sourceUpper,
-                          String targetClassKey,
-                          String targetRole,
-                          int targetLower,
-                          int targetUpper,
-                          List<?> qualifierDeclarations,
-                          QualifierEnd qualifierEnd,
-                          boolean ordered,
-                          boolean unique,
-                          AssociationKind associationKind) {
-        this(key, name, sourceClassKey, sourceRole, sourceLower, sourceUpper,
-                targetClassKey, targetRole, targetLower, targetUpper,
-                qualifierEnd == QualifierEnd.SOURCE ? qualifierDeclarations : List.of(),
-                qualifierEnd == QualifierEnd.TARGET ? qualifierDeclarations : List.of(),
-                ordered, unique, associationKind);
-        if (qualifierEnd == QualifierEnd.BOTH) {
-            throw new IllegalArgumentException(
-                    "the legacy qualifier constructor cannot encode BOTH ends");
-        }
+                List.of(), qualifierDeclarations, ordered, unique, AssociationKind.ASSOCIATION);
     }
 
     /**
@@ -108,8 +81,8 @@ public final class UmlAssociation {
                           String targetRole,
                           int targetLower,
                           int targetUpper,
-                          List<?> sourceEndQualifierDeclarations,
-                          List<?> targetEndQualifierDeclarations,
+                          List<UmlQualifier> sourceEndQualifierDeclarations,
+                          List<UmlQualifier> targetEndQualifierDeclarations,
                           boolean ordered,
                           boolean unique,
                           AssociationKind associationKind) {
@@ -123,10 +96,10 @@ public final class UmlAssociation {
         this.targetRole = Objects.requireNonNull(targetRole, "target role");
         this.targetLower = targetLower;
         this.targetUpper = targetUpper;
-        this.sourceEndQualifiers = typedQualifiers(sourceEndQualifierDeclarations,
-                "source-end qualifiers");
-        this.targetEndQualifiers = typedQualifiers(targetEndQualifierDeclarations,
-                "target-end qualifiers");
+        this.sourceEndQualifiers = List.copyOf(Objects.requireNonNull(
+                sourceEndQualifierDeclarations, "source-end qualifiers"));
+        this.targetEndQualifiers = List.copyOf(Objects.requireNonNull(
+                targetEndQualifierDeclarations, "target-end qualifiers"));
         java.util.ArrayList<UmlQualifier> allQualifiers = new java.util.ArrayList<>(
                 sourceEndQualifiers);
         allQualifiers.addAll(targetEndQualifiers);
@@ -137,23 +110,6 @@ public final class UmlAssociation {
         this.associationKind = Objects.requireNonNull(associationKind, "association kind");
         this.ordered = ordered;
         this.unique = unique;
-    }
-
-    private static List<UmlQualifier> typedQualifiers(List<?> declarations, String label) {
-        Objects.requireNonNull(declarations, label);
-        java.util.ArrayList<UmlQualifier> typed = new java.util.ArrayList<>();
-        for (Object declaration : declarations) {
-            if (declaration instanceof UmlQualifier qualifier) {
-                typed.add(qualifier);
-            } else if (declaration instanceof String qualifierName) {
-                throw new IllegalArgumentException("qualifier '" + qualifierName
-                        + "' requires a declared type; use UmlQualifier");
-            } else {
-                throw new IllegalArgumentException("unsupported qualifier declaration "
-                        + declaration);
-            }
-        }
-        return List.copyOf(typed);
     }
 
     public static UmlAssociation binary(String name,

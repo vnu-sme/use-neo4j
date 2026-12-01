@@ -1,0 +1,50 @@
+{
+  "version": "7.1.1",
+  "evaluations": [
+    {
+      "invariant": "REL_HAS_ATTR",
+      "object": "relation3",
+      "value": true
+    },
+    {
+      "invariant": "REL_HAS_ATTR",
+      "object": "relation2",
+      "value": false
+    },
+    {
+      "invariant": "REL_HAS_ATTR",
+      "object": "relation1",
+      "value": true
+    },
+    {
+      "invariant": "REL_HAS_KEY",
+      "object": "relation3",
+      "value": false
+    },
+    {
+      "invariant": "REL_HAS_KEY",
+      "object": "relation2",
+      "value": false
+    },
+    {
+      "invariant": "REL_HAS_KEY",
+      "object": "relation1",
+      "value": true
+    },
+    {
+      "invariant": "REL_UNIQUE_ATTR_NAME",
+      "object": "relation3",
+      "value": true
+    },
+    {
+      "invariant": "REL_UNIQUE_ATTR_NAME",
+      "object": "relation2",
+      "value": true
+    },
+    {
+      "invariant": "REL_UNIQUE_ATTR_NAME",
+      "object": "relation1",
+      "value": true
+    }
+  ]
+}

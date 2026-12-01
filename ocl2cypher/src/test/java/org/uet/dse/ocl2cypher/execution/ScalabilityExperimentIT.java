@@ -2,6 +2,14 @@ package org.uet.dse.ocl2cypher.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.uet.dse.ocl2cypher.execution.Neo4jTestSupport.env;
+import static org.uet.dse.ocl2cypher.execution.Neo4jTestSupport.requiredEnv;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.MODEL_DECLARATION;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.csv;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.fileName;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.json;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.safeMessage;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.writeCsv;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -21,7 +29,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,6 +60,9 @@ import org.uet.dse.ocl2cypher.input.FileCompilation;
 import org.uet.dse.ocl2cypher.input.ModelInputCompiler;
 import org.uet.dse.ocl2cypher.input.UseSoilInput;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
+import org.uet.dse.ocl2cypher.support.ExperimentIO;
+import org.uet.dse.ocl2cypher.support.ExperimentIO.CsvRow;
+import org.uet.dse.ocl2cypher.support.ExperimentIO.PreparedInput;
 
 /**
  * Opt-in scale experiment with generated, conforming Company snapshots.
@@ -65,8 +75,6 @@ import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
 final class ScalabilityExperimentIT {
     private static final Path EXAMPLE = Path.of("..", "example",
             "ocl2cypher-correctness-case-study").toAbsolutePath().normalize();
-    private static final Pattern MODEL_DECLARATION = Pattern.compile(
-            "(?m)^(\\s*model\\s+)[A-Za-z_][A-Za-z0-9_]*\\s*$");
     private static final Map<String, String> EXPECTED_REJECTIONS = Map.of(
             "Company::AgeIntersection", "E_TYPE",
             "Person::HighRating", "R-REAL-EXACT-UNSUPPORTED",
@@ -116,14 +124,6 @@ final class ScalabilityExperimentIT {
             try (Session session = driver.session(SessionConfig.forDatabase(
                     requiredEnv("NEO4J_DB")))) {
                 Neo4jExecutionAdapter.ensureRecommendedIndexes(session);
-                if (largeMode) {
-                    // _stableKey exists only during materialization. Indexing it avoids
-                    // repeated endpoint scans without changing the stored graph/query.
-                    session.run("CREATE INDEX ocl2cypher_scale_stable_key IF NOT EXISTS "
-                            + "FOR (n:`OCL2CypherManaged`) "
-                            + "ON (n.`modelKey`, n.`_stableKey`)").consume();
-                    session.run("CALL db.awaitIndexes()").consume();
-                }
                 components.addAll(session.run(
                                 "CALL dbms.components() YIELD name, versions, edition "
                                         + "RETURN name, versions, edition")
@@ -403,7 +403,7 @@ final class ScalabilityExperimentIT {
     private static RawQueryResult executeRaw(Session session, FileCompilation compilation,
             GraphModel graph, int timeoutSeconds) {
         var serialized = compilation.serializedCypher();
-        Map<String, Object> parameters = Neo4jExecutionAdapter.buildParamMap(compilation.serializedCypher(), Map.of(), graph);
+        Map<String, Object> parameters = Neo4jValueCodec.buildParamMap(compilation.serializedCypher(), Map.of(), graph);
         TransactionConfig timeout = TransactionConfig.builder()
                 .withTimeout(Duration.ofSeconds(timeoutSeconds)).build();
         RawResponse response = session.executeRead(transaction -> {
@@ -446,7 +446,7 @@ final class ScalabilityExperimentIT {
             var serialized = compiled.compilation().serializedCypher();
             String query = serialized.cypherText().replaceFirst(
                     "^CYPHER 5\\s+", "CYPHER 5\nPROFILE\n");
-            Map<String, Object> parameters = Neo4jExecutionAdapter.buildParamMap(compiled.compilation().serializedCypher(), Map.of(), graph);
+            Map<String, Object> parameters = Neo4jValueCodec.buildParamMap(compiled.compilation().serializedCypher(), Map.of(), graph);
             ProfiledPlan plan = session.executeRead(transaction -> transaction.run(
                     query, parameters).consume().profile(), timeout);
             appendProfile(lines, personCount, compiled.key(), 0, plan);
@@ -678,56 +678,8 @@ final class ScalabilityExperimentIT {
         return "Exp" + suffix;
     }
 
-    private static String fileName(String value) {
-        return value.replaceAll("[^A-Za-z0-9._-]", "_");
-    }
-
-    private static String env(String key, String fallback) {
-        String value = System.getenv(key);
-        return value == null || value.isBlank() ? fallback : value;
-    }
-
-    private static String requiredEnv(String key) {
-        String value = env(key, null);
-        if (value == null) throw new IllegalStateException("scale experiment requires " + key);
-        return value;
-    }
-
-    private static String safeMessage(Exception error) {
-        String message = error.getMessage();
-        return message == null ? error.getClass().getName()
-                : message.replaceAll("[\\r\\n]+", " ");
-    }
-
     private static List<Object> nullableList(org.neo4j.driver.Value value) {
         return value.isNull() ? List.of() : value.asList();
-    }
-
-    private static String json(String text) {
-        return text.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
-
-    private static String csv(Object... values) {
-        return Arrays.stream(values).map(value -> {
-            String text = String.valueOf(value == null ? "" : value);
-            return "\"" + text.replace("\"", "\"\"") + "\"";
-        }).collect(Collectors.joining(","));
-    }
-
-    private static <T extends CsvRow> void writeCsv(Path path, String header,
-            List<T> rows) throws Exception {
-        List<String> lines = new ArrayList<>();
-        lines.add(header);
-        rows.stream().map(CsvRow::csv).forEach(lines::add);
-        Files.write(path, lines, StandardCharsets.UTF_8);
-    }
-
-    private sealed interface CsvRow permits PhaseRow, QuerySample, QueryAggregate,
-            BackendComparison {
-        String csv();
-    }
-
-    private record PreparedInput(Path useFile, Path soilFile) {
     }
 
     private record CompiledCase(String key, FileCompilation compilation,
@@ -766,7 +718,7 @@ final class ScalabilityExperimentIT {
         }
 
         @Override public String csv() {
-            return ScalabilityExperimentIT.csv(personCount, modelKey, objects, links,
+            return ExperimentIO.csv(personCount, modelKey, objects, links,
                     graphNodes, graphRelationships, useObjectEvaluations, admittedQueries,
                     rejections, generationNanos, useEvaluationNanos, inputLoadNanos,
                     graphBuildNanos, fullPipelineCompilationNanos,
@@ -788,7 +740,7 @@ final class ScalabilityExperimentIT {
         }
 
         @Override public String csv() {
-            return ScalabilityExperimentIT.csv(personCount, invariant, repetition,
+            return ExperimentIO.csv(personCount, invariant, repetition,
                     elapsedNanos, resultCount, queryCharacters,
                     serverAvailableNanos, serverConsumedNanos, clientElapsedNanos);
         }
@@ -802,7 +754,7 @@ final class ScalabilityExperimentIT {
         }
 
         @Override public String csv() {
-            return ScalabilityExperimentIT.csv(personCount, invariant, samples,
+            return ExperimentIO.csv(personCount, invariant, samples,
                     minNanos, p50Nanos, p95Nanos, maxNanos, meanNanos);
         }
     }
@@ -822,7 +774,7 @@ final class ScalabilityExperimentIT {
         }
 
         @Override public String csv() {
-            return ScalabilityExperimentIT.csv(personCount, invariant, useSamples,
+            return ExperimentIO.csv(personCount, invariant, useSamples,
                     neo4jSamples, useP50Nanos, neo4jP50Nanos, neo4jToUseP50,
                     useP95Nanos, neo4jP95Nanos, neo4jToUseP95,
                     useMeanNanos, neo4jMeanNanos, neo4jToUseMean);

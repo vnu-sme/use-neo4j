@@ -5,7 +5,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,7 +42,7 @@ public final class CaseStudyReplayer {
         var fixture = CarRentalFixture.read(soil.resolveSibling("carrentalmodel.use"), soil);
         var executable = fixture.toExecutable();
         List<Spec> specs = loadInvariants(oclFile);
-        Map<String, Set<String>> expected = loadExpected(
+        Map<String, Set<String>> expected = ExpectedViolations.read(
                 oclFile.resolveSibling("expected-violations-extended.csv"));
         List<Entry> entries = new ArrayList<>();
         for (Spec spec : specs) {
@@ -71,26 +70,6 @@ public final class CaseStudyReplayer {
                     + entries.size() + " vs " + expected.size());
         }
         return new Study(executable.schema(), executable.snapshot(), entries);
-    }
-
-    private static Map<String, Set<String>> loadExpected(Path csv) throws IOException {
-        List<String> lines = Files.readAllLines(csv, StandardCharsets.UTF_8);
-        if (lines.isEmpty() || !lines.get(0).equals("invariant,ids,classification")) {
-            throw new IOException("Invalid expected-violations header: " + csv);
-        }
-        Map<String, Set<String>> result = new LinkedHashMap<>();
-        for (String line : lines.subList(1, lines.size())) {
-            String[] fields = line.split(",", -1);
-            if (fields.length != 3 || fields[0].isBlank()) {
-                throw new IOException("Invalid expected-violations row: " + line);
-            }
-            Set<String> ids = fields[1].isBlank()
-                    ? Set.of() : Set.of(fields[1].split(";"));
-            if (result.putIfAbsent(fields[0], ids) != null) {
-                throw new IOException("Duplicate expected-violations row: " + fields[0]);
-            }
-        }
-        return result;
     }
 
     // ---- OCL file ------------------------------------------------------

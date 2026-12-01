@@ -1,9 +1,11 @@
 package org.uet.dse.ocl2cypher.core;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.uet.dse.ocl2cypher.diagnostics.*;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
@@ -54,7 +56,7 @@ public final class CoreLowering {
             CoreExpr body = lowerOmg(context, invariant.specification.bodyExpression);
             return Result.success(new CoreInvariant(invariant.name,
                     document.contextClassKey, self, body));
-        } catch (CoreLowerError error) {
+        } catch (DiagnosticException error) {
             return Result.failure(error.diagnostic());
         }
     }
@@ -254,8 +256,8 @@ public final class CoreLowering {
         return new CoreExpr.Coerce(value.span, kind, source, value, target);
     }
 
-    private static CoreLowerError lowerError(String code, String message) {
-        return new CoreLowerError(Diagnostic.error(Stage.N_SM, code, message));
+    private static DiagnosticException lowerError(String code, String message) {
+        return new DiagnosticException(Diagnostic.error(Stage.N_SM, code, message));
     }
 
     private static final class OmgContext {
@@ -264,8 +266,8 @@ public final class CoreLowering {
         private final IdentityHashMap<OmgAs.Variable, CoreDeclaration> declarations =
                 new IdentityHashMap<>();
         /** Reject reusing one OMG declaration object as two binder occurrences. */
-        private final IdentityHashMap<OmgAs.Variable, Boolean> declaredOnce =
-                new IdentityHashMap<>();
+        private final Set<OmgAs.Variable> declaredOnce =
+                Collections.newSetFromMap(new IdentityHashMap<>());
         private int nextId = 1;
 
         private OmgContext(SchemaModel schema) {
@@ -275,11 +277,11 @@ public final class CoreLowering {
         private CoreDeclaration declare(OmgAs.Variable variable, CoreDeclaration.Kind kind) {
             CoreDeclaration declaration = new CoreDeclaration(nextId++, variable.name, kind,
                     variable.type);
-            if (declaredOnce.put(variable, Boolean.TRUE) != null
-                    || declarations.put(variable, declaration) != null) {
+            if (!declaredOnce.add(variable)) {
                 throw lowerError("N_DUPLICATE_DECLARATION",
                         "OMG declaration was bound twice: " + variable.name);
             }
+            declarations.put(variable, declaration);
             return declaration;
         }
 
@@ -341,18 +343,5 @@ public final class CoreLowering {
             case SET_INTERSECTION -> CoreExpr.BinaryOp.SET_INTERSECTION;
             default -> throw new IllegalArgumentException("not a binary op: " + op);
         };
-    }
-
-    static final class CoreLowerError extends RuntimeException {
-        private final Diagnostic diagnostic;
-
-        CoreLowerError(Diagnostic diagnostic) {
-            super(diagnostic.toString(), null, false, false);
-            this.diagnostic = diagnostic;
-        }
-
-        Diagnostic diagnostic() {
-            return diagnostic;
-        }
     }
 }

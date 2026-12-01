@@ -1,15 +1,15 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.execution.Neo4jTestSupport;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
+
 import java.util.*;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.parallel.*;
 import org.neo4j.driver.*;
 import org.uet.dse.ocl2cypher.api.*;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.cypher.*;
-import org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter;
-import org.uet.dse.ocl2cypher.graph.*;
 import org.uet.dse.ocl2cypher.qcyp.*;
 import org.uet.dse.ocl2cypher.runtime.*;
 import org.uet.dse.ocl2cypher.source.model.*;
@@ -31,10 +31,8 @@ class Neo4jFeatureMatrixTest {
             .object("no", "Probe").attribute("no", "flag", new OclValue.BooleanValue(OclType.BOOLEAN, OclValue.BooleanValue.Bool3.FALSE))
             .attribute("no", "text", new OclValue.StringValue(""))
             .object("bottom", "Probe").link("Next", "yes", "no").link("Next", "no", "bottom").build();
-    private Driver driver;
-    private Session session;
-    private boolean setupAttempted;
-    private RuntimeException setupFailure;
+    private final Neo4jTestSupport.SharedGraph neo4j =
+            new Neo4jTestSupport.SharedGraph(schema.modelKey());
     private record Feature(String name, String body, Set<String> violations) {}
     private static Feature ok(String name, String body) { return new Feature(name, body, Set.of()); }
     private static List<Feature> features() {
@@ -78,27 +76,18 @@ class Neo4jFeatureMatrixTest {
     @TestFactory Stream<DynamicTest> actualNeo4jMatrix() { return cases(true); }
     private Stream<DynamicTest> cases(boolean live) {
         return features().stream().map(f -> DynamicTest.dynamicTest((live ? "NEO4J/" : "LOCAL/") + f.name(), () -> {
-            if (live) Assumptions.assumeTrue("true".equalsIgnoreCase(System.getenv("OCL2CYPHER_RUN_NEO4J_E2E")));
+            if (live) Neo4jTestSupport.assumeEnabled("OCL2CYPHER_RUN_NEO4J_E2E");
             String source = "context Probe inv Matrix: " + f.body();
             assertEquals(f.violations(), new HashSet<>(CoreOracle.violationsOclEq(source, schema, snapshot)));
-            var fe = FrontendCompiler.compile(source, schema);
-            assertTrue(fe.isSuccess(), () -> fe.diagnostics().toString());
-            var doc = fe.value().get(0);
-            var core = CoreLowering.lower(schema, doc, doc.constraints.get(0));
-            assertTrue(core.isSuccess(), () -> core.diagnostics().toString());
-            var graph = GraphBuilder.build(schema, snapshot);
-            assertTrue(graph.isSuccess(), () -> graph.diagnostics().toString());
-            var q = QCypTranslator.translate(core.value());
-            assertTrue(q.isSuccess(), () -> q.diagnostics().toString());
-            assertEquals(f.violations(), new HashSet<>(QInterpreter.violations(schema, graph.value().graph(), core.value(), q.value())));
-            var r = Realization.realize(q.value(), graph.value().graph(), CypherAst.Dialect.CYPHER_5);
-            assertTrue(r.isSuccess(), () -> r.diagnostics().toString());
-            Neo4jCypherParserGate.assertParses(Serializer.cypherText(r.value()));
+            var pipeline = TestPipeline.compile(source, schema, snapshot);
+            assertEquals(f.violations(), new HashSet<>(QInterpreter.violations(schema, pipeline.graph(), pipeline.core(), pipeline.query())));
+            var artifact = pipeline.artifact();
+            Neo4jCypherParserGate.assertParses(Serializer.cypherText(artifact));
             if (live) {
-                connectOnce(graph.value().graph());
                 System.out.println("Neo4j feature START: " + f.name());
-                var result = Neo4jExecutionAdapter.execute(session, Serializer.serialize(r.value()), Map.of(), graph.value().graph());
-                assertTrue(result.isSuccess(), "Neo4j query/decode failed for " + f.name());
+                var result = neo4j.execute(Serializer.serialize(artifact), pipeline.graph());
+                assertTrue(result.isSuccess(), () -> "Neo4j query/decode failed for " + f.name()
+                        + ": " + result.diagnostics());
                 var ids = result.value().violationIds();
                 assertEquals(ids.size(), new HashSet<>(ids).size(), "duplicate violation IDs");
                 assertEquals(f.violations(), new HashSet<>(ids));
@@ -106,35 +95,7 @@ class Neo4jFeatureMatrixTest {
             }
         }));
     }
-    private static String required(String key) {
-        String value = System.getenv(key);
-        assertNotNull(value, "Missing " + key);
-        assertFalse(value.isBlank(), "Blank " + key);
-        return value;
-    }
-    private void connectOnce(GraphModel graph) {
-        if (!setupAttempted) {
-            String uri = required("NEO4J_URI"), db = required("NEO4J_DB"), user = required("NEO4J_USER"), password = required("NEO4J_PASSWORD");
-            setupAttempted = true;
-            try {
-                driver = GraphDatabase.driver(uri, AuthTokens.basic(user, password));
-                session = driver.session(SessionConfig.forDatabase(db));
-                var component = session.run("CALL dbms.components() "
-                        + "YIELD name, versions, edition "
-                        + "WHERE name = 'Neo4j Kernel' "
-                        + "RETURN name, versions[0] AS version, edition "
-                        + "LIMIT 1").single();
-                System.out.println("Neo4j runtime profile: name=" + component.get("name").asString()
-                        + ", version=" + component.get("version").asString()
-                        + ", edition=" + component.get("edition").asString()
-                        + ", database=" + db);
-                Neo4jExecutionAdapter.materializeGraph(session, graph);
-            } catch (RuntimeException e) { setupFailure = e; }
-        }
-        assertNull(setupFailure, "Enabled Neo4j feature matrix setup failed; verify connection and database constraints");
-    }
     @AfterAll void close() {
-        try { if (session != null) session.close(); }
-        finally { if (driver != null) driver.close(); }
+        neo4j.close();
     }
 }

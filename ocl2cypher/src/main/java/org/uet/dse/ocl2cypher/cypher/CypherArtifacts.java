@@ -5,13 +5,9 @@ import org.uet.dse.ocl2cypher.cypher.CypherAst.*;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 
 /**
- * {@code R : Q_CYP → CypherAS}, factored as {@code R₀(Norm_Q(q))}:
- * {@link org.uet.dse.ocl2cypher.qcyp.NormQ} is a deterministic pre-pass
- * (canonicalizes the dual COLLECTION_COUNT/size etc. so every operation has one
- * normative Q rule body), and {@code R₀} emits the read-only CypherAS with
- * observer-driven patterns/aliases. The serializer later never invents an
- * {@code OPTIONAL MATCH} to fake a bottom — tagged values stay distinct from
- * native {@code null}.
+ * Tagged-value vocabulary shared by the realization rules: the payload, bottom,
+ * scalar, object and collection carriers, and the expressions that build or
+ * observe them. Tagged values stay distinct from native {@code null}.
  */
 public final class CypherArtifacts {
 
@@ -91,6 +87,17 @@ public final class CypherArtifacts {
     }
     static CypherExpr taggedObject(String alias, OclType type) {
         return taggedScalar(type, new PropertyAccess(new VariableExpr(alias), "use_id"));
+    }
+
+    /** {@code CASE WHEN bottomCondition THEN ⊥_type ELSE tagged(type, payload) END}. */
+    static CypherExpr guarded(CypherExpr bottomCondition, OclType type, CypherExpr payload) {
+        return new CaseExpr(List.of(new WhenThen(bottomCondition, bottomLiteral(type))),
+                taggedScalar(type, payload));
+    }
+
+    /** True when either tagged operand is bottom. */
+    static CypherExpr anyBottom(CypherExpr left, CypherExpr right) {
+        return new BinaryExpr(BinaryOp.OR, isBottom(left), isBottom(right));
     }
 
     static CypherExpr isBottom(CypherExpr e) {

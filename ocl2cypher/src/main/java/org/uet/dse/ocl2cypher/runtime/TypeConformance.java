@@ -18,12 +18,6 @@ public final class TypeConformance {
     private TypeConformance() {
     }
 
-    public enum CoercionKind {
-        INTEGER_TO_REAL,
-        CLASS_UPCAST,
-        COLLECTION_ELEMENT_COERCION
-    }
-
     /**
      * OCL_val's conformance judgment conforms(tau_s, tau_t). This is the runtime
      * hook for the typing side of any lowered coercion node; a value whose type

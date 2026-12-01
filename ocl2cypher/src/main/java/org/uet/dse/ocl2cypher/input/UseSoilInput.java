@@ -10,7 +10,7 @@ public final class UseSoilInput {
     }
 
     public static Result<ModelInputBundle> load(Path usePath, Path soilPath) {
-        return UseSoilInputAdapter.load(usePath, soilPath);
+        return UseSoilInputAdapter.load(usePath, soilPath, null);
     }
 
     /** Load additional invariants from an optional .ocl file. */

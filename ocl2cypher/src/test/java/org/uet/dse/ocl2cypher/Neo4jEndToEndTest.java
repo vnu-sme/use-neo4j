@@ -1,23 +1,17 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.support.TestPipeline;
+
 import org.uet.dse.ocl2cypher.cypher.Serializer;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.api.CoreOracle;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
-import org.uet.dse.ocl2cypher.cypher.CypherAst;
-import org.uet.dse.ocl2cypher.cypher.Realization;
-import org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter;
-import org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter.ExecutionRequest;
-import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
+import org.uet.dse.ocl2cypher.execution.Neo4jTestSupport;
+import org.uet.dse.ocl2cypher.graph.GraphModel;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
-import org.uet.dse.ocl2cypher.source.omg.OmgAs;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 import org.uet.dse.ocl2cypher.source.model.Snapshot;
 import org.uet.dse.ocl2cypher.source.model.UmlAttribute;
@@ -39,60 +33,34 @@ import static org.junit.jupiter.api.Assertions.*;
  * {@code NEO4J_URI/USER/PASSWORD/DB}. Once opted in, connection/authentication
  * failures fail the test instead of skipping it. Use a disposable test database.
  * Each run owns a random model namespace; materialization never targets "m".
- * The fixture remains in that namespace after execution for inspection.
+ * The namespace is deleted afterwards unless OCL2CYPHER_KEEP_E2E_GRAPHS=true.
  */
 class Neo4jEndToEndTest {
-
-    private static String env(String k, String dflt) {
-        String v = System.getenv(k);
-        return v == null || v.isBlank() ? dflt : v;
-    }
-
-    private static String requiredEnv(String name) {
-        String value = env(name, null);
-        assertNotNull(value, "E2E requires environment variable " + name);
-        return value;
-    }
 
     private static String freshModelKey() {
         return "ocl2cypher-e2e-" + java.util.UUID.randomUUID();
     }
 
-    private ExecutionRequest buildRequest(String ocl, SchemaModel sm, Snapshot sn) {
-        var fe = org.uet.dse.ocl2cypher.api.FrontendCompiler.compile(ocl, sm);
-        assertTrue(fe.isSuccess(), () -> "frontend: " + fe.diagnostics());
-        OmgAs.OmgDocument doc = fe.value().get(0);
-        var low = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(low.isSuccess(), () -> "lowering: " + low.diagnostics());
-        var g = GraphBuilder.build(sm, sn);
-        assertTrue(g.isSuccess(), () -> "graph: " + g.diagnostics());
-        var q = QCypTranslator.translate(low.value());
-        assertTrue(q.isSuccess(), () -> "translate: " + q.diagnostics());
-        var r = Realization.realize(q.value(), g.value().graph(), CypherAst.Dialect.CYPHER_5);
-        assertTrue(r.isSuccess(), () -> "realize: " + r.diagnostics());
-        // Repo convention: NEO4J_URI / NEO4J_USER / NEO4J_PASSWORD / NEO4J_DB.
-        return new ExecutionRequest(Serializer.serialize(r.value()), g.value().graph(), requiredEnv("NEO4J_URI"), requiredEnv("NEO4J_DB"), requiredEnv("NEO4J_USER"), requiredEnv("NEO4J_PASSWORD"), Map.of());
+    private record Compiled(Serializer.Serialized serialized, GraphModel graph) {}
+
+    private Compiled buildRequest(String ocl, SchemaModel sm, Snapshot sn) {
+        var pipeline = TestPipeline.compile(ocl, sm, sn);
+        return new Compiled(Serializer.serialize(pipeline.artifact()), pipeline.graph());
     }
 
-    private List<String> executeIntegration(ExecutionRequest req) {
-        assertTrue(req.graph().modelKey().startsWith("ocl2cypher-e2e-"),
+    private List<String> executeIntegration(Compiled compiled) {
+        assertTrue(compiled.graph().modelKey().startsWith("ocl2cypher-e2e-"),
                 "refuse materialization outside E2E namespace");
-        var availability = Neo4jExecutionAdapter.checkAvailability(
-                new Neo4jExecutionAdapter.ExecutionConfig(req.uri(), req.database(),
-                        req.user(), req.password()));
-        assertTrue(availability.isSuccess(),
-                "Neo4j E2E was enabled but connectivity/authentication failed; check explicit test configuration");
-        var result = Neo4jExecutionAdapter.executeWithMaterializedGraph(req);
+        var result = Neo4jTestSupport.runOnce(compiled.serialized(), compiled.graph());
         assertTrue(result.isSuccess(),
-                () -> "Neo4j is reachable but materialization/query/decode failed: "
+                () -> "Neo4j is enabled but connection/materialization/query/decode failed: "
                         + result.primaryDiagnostic());
         return result.value().violationIds();
     }
 
     @Test
     void nameInvariantViolationsMatchNeo4j() {
-        Assumptions.assumeTrue("true".equalsIgnoreCase(env("OCL2CYPHER_RUN_NEO4J_E2E", "false")),
-                "Set OCL2CYPHER_RUN_NEO4J_E2E=true to enable database writes in a disposable test database");
+        Neo4jTestSupport.assumeEnabled("OCL2CYPHER_RUN_NEO4J_E2E");
         SchemaModel sm = SchemaModel.builder(freshModelKey())
                 .clazz(UmlClass.of("Person"))
                 .attribute(UmlAttribute.of("Person", "name", OclType.STRING))

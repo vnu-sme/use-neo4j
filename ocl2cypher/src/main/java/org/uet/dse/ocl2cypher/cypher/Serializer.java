@@ -39,7 +39,7 @@ public final class Serializer {
                 artifact.contract());
     }
 
-    /** Accessor shared by the adapter's round-trip check; body is the line above. */
+    /** Convenience for callers that only need the query text. */
     public static String cypherText(GeneratedArtifact artifact) {
         return serialize(artifact).cypherText();
     }

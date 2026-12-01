@@ -233,12 +233,18 @@ public final class LibraryCorpus {
         return out;
     }
 
-    /** Locate {@code research/Case Study} from either the module or the repo root. */
+    /**
+     * Locate {@code research/Case Study} from either the module or the repo root.
+     * The research fixtures are not part of this repository, so the calling test
+     * is skipped (not failed) when the directory is absent.
+     */
     public static java.nio.file.Path corpusDir() {
-        java.nio.file.Path fromModule = java.nio.file.Path.of("..", "research", "Case Study");
-        if (java.nio.file.Files.isDirectory(fromModule)) {
-            return fromModule;
+        java.nio.file.Path dir = java.nio.file.Path.of("..", "research", "Case Study");
+        if (!java.nio.file.Files.isDirectory(dir)) {
+            dir = java.nio.file.Path.of("research", "Case Study");
         }
-        return java.nio.file.Path.of("research", "Case Study");
+        org.junit.jupiter.api.Assumptions.assumeTrue(java.nio.file.Files.isDirectory(dir),
+                "research fixture directory not available: research/Case Study");
+        return dir;
     }
 }

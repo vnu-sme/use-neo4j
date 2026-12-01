@@ -18,8 +18,8 @@ class GraphKeyTest {
         String right = GraphKey.slot("m", "a", "b::c");
 
         assertNotEquals(left, right);
-        assertEquals(List.of("a::b", "c"), GraphKey.decode(left).components());
-        assertEquals(List.of("a", "b::c"), GraphKey.decode(right).components());
+        assertEquals(List.of("a::b", "c"), GraphKeyDecoder.decode(left).components());
+        assertEquals(List.of("a", "b::c"), GraphKeyDecoder.decode(right).components());
     }
 
     @Test
@@ -42,7 +42,7 @@ class GraphKeyTest {
                         String key = GraphKey.of(model, kind, first, second);
                         assertTrue(encoded.add(key), "collision at " + model + "/" + kind
                                 + "/" + first + "/" + second);
-                        GraphKey.Decoded decoded = GraphKey.decode(key);
+                        GraphKeyDecoder.Decoded decoded = GraphKeyDecoder.decode(key);
                         assertEquals(model, decoded.modelKey());
                         assertEquals(kind, decoded.kind());
                         assertEquals(List.of(first, second), decoded.components());
@@ -57,9 +57,9 @@ class GraphKeyTest {
 
     @Test
     void malformedOrUnknownKeysAreRejected() {
-        assertThrows(IllegalArgumentException.class, () -> GraphKey.decode("legacy::key"));
-        assertThrows(IllegalArgumentException.class, () -> GraphKey.decode("2:x"));
+        assertThrows(IllegalArgumentException.class, () -> GraphKeyDecoder.decode("legacy::key"));
+        assertThrows(IllegalArgumentException.class, () -> GraphKeyDecoder.decode("2:x"));
         assertThrows(IllegalArgumentException.class,
-                () -> GraphKey.decode("11:GraphKey-v11:m7:UNKNOWN"));
+                () -> GraphKeyDecoder.decode("11:GraphKey-v11:m7:UNKNOWN"));
     }
 }

@@ -3,17 +3,15 @@ package org.uet.dse.ocl2cypher.cypher;
 import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
 
 import org.uet.dse.ocl2cypher.support.CapabilityEvidence;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
 
 import java.math.BigInteger;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
-import org.uet.dse.ocl2cypher.api.FrontendCompiler;
 import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.qcyp.QQuery;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
@@ -46,7 +44,7 @@ class R4WellFormednessRefinementTest {
                 .forEach(entry -> {
                     String witness = entry.getValue().surfaceWitness();
                     QQuery violation = violationQuery("context Person inv R4_"
-                            + entry.getKey().name() + ": " + witness, schema);
+                            + entry.getKey().name() + ": " + witness, schema, snapshot);
                     QQuery value = valueQuery(witness, schema);
                     verifyConstruction(violation, graph, entry.getKey() + " invariant",
                             successfulArtifacts);
@@ -62,16 +60,12 @@ class R4WellFormednessRefinementTest {
     void resultContractsAreShapeExactAndViolationIdsHaveNoBottomChannel() {
         SchemaModel schema = SchemaModel.builder("r4")
                 .clazz(UmlClass.of("Person")).build();
-        GraphModel graph = GraphBuilder.build(schema,
-                Snapshot.builder().object("p", "Person").build()).value().graph();
-        QQuery query = violationQuery("context Person inv Always: true", schema);
-        var artifact = Realization.realize(query, graph,
-                Dialect.CYPHER_5);
-        assertTrue(artifact.isSuccess(), () -> artifact.diagnostics().toString());
-        assertEquals(ResultShape.IDS, artifact.value().contract().shape());
-        assertEquals("StableObjectId", artifact.value().contract().elementTypeTag());
-        assertNull(artifact.value().contract().wholeBottomTag());
-        assertDoesNotThrow(() -> CypherAstWellFormednessValidator.validate(artifact.value()));
+        GeneratedArtifact artifact = TestPipeline.compile("context Person inv Always: true",
+                schema, Snapshot.builder().object("p", "Person").build()).artifact();
+        assertEquals(ResultShape.IDS, artifact.contract().shape());
+        assertEquals("StableObjectId", artifact.contract().elementTypeTag());
+        assertNull(artifact.contract().wholeBottomTag());
+        assertDoesNotThrow(() -> CypherAstWellFormednessValidator.validate(artifact));
 
         assertRejected(contractArtifact(
                 new ResultContract(ResultShape.IDS, "result", "StableObjectId",
@@ -119,15 +113,8 @@ class R4WellFormednessRefinementTest {
                 label);
     }
 
-    private static QQuery violationQuery(String source, SchemaModel schema) {
-        var frontend = FrontendCompiler.compile(source, schema);
-        assertTrue(frontend.isSuccess(), () -> frontend.diagnostics().toString());
-        var document = frontend.value().get(0);
-        var core = CoreLowering.lower(schema, document, document.constraints.get(0));
-        assertTrue(core.isSuccess(), () -> core.diagnostics().toString());
-        var query = ExpressionChecks.translate(core.value());
-        assertTrue(query.isSuccess(), () -> query.diagnostics().toString());
-        return query.value();
+    private static QQuery violationQuery(String source, SchemaModel schema, Snapshot snapshot) {
+        return TestPipeline.compile(source, schema, snapshot).query();
     }
 
     private static QQuery valueQuery(String source, SchemaModel schema) {

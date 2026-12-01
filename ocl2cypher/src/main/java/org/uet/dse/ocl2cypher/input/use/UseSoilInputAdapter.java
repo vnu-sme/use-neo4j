@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.google.common.eventbus.Subscribe;
 import org.tzi.use.parser.shell.ShellCommandCompiler;
 import org.tzi.use.parser.use.USECompiler;
 import org.tzi.use.uml.mm.MAssociation;
@@ -42,6 +43,8 @@ import org.tzi.use.uml.sys.MLinkEnd;
 import org.tzi.use.uml.sys.MLinkObject;
 import org.tzi.use.uml.sys.MObject;
 import org.tzi.use.uml.sys.MSystem;
+import org.tzi.use.uml.sys.events.LinkInsertedEvent;
+import org.tzi.use.uml.sys.events.ObjectCreatedEvent;
 import org.tzi.use.uml.sys.MSystemException;
 import org.tzi.use.uml.sys.soil.MStatement;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
@@ -83,10 +86,6 @@ public final class UseSoilInputAdapter {
     private UseSoilInputAdapter() {
     }
 
-    public static Result<ModelInputBundle> load(Path usePath, Path soilPath) {
-        return load(usePath, soilPath, null);
-    }
-
     public static Result<ModelInputBundle> load(Path usePath, Path soilPath, Path oclPath) {
         Objects.requireNonNull(usePath, "USE path");
         Objects.requireNonNull(soilPath, "SOIL path");
@@ -96,12 +95,8 @@ public final class UseSoilInputAdapter {
         try {
             requireReadable(useFile, "USE schema", ".use");
             requireReadable(soilFile, "SOIL snapshot", ".soil");
-            String source = Files.readString(useFile, StandardCharsets.UTF_8);
-            if (oclFile != null) {
-                requireReadable(oclFile, "OCL constraints", ".ocl");
-                source += System.lineSeparator() + "constraints" + System.lineSeparator()
-                        + Files.readString(oclFile, StandardCharsets.UTF_8);
-            }
+            if (oclFile != null) requireReadable(oclFile, "OCL constraints", ".ocl");
+            String source = specification(useFile, oclFile);
 
             MModel useModel = compileUse(useFile, source);
             SchemaModel schema = projectSchema(useFile, useModel);
@@ -126,11 +121,37 @@ public final class UseSoilInputAdapter {
         }
     }
 
+    /**
+     * The USE system state this loader builds: the specification (with the optional
+     * .ocl file appended as a constraints section) compiled by USE, and the SOIL
+     * snapshot replayed with the same command handling and object naming. The USE
+     * evaluation oracle uses it so both sides observe the same objects.
+     */
+    public static MSystem useSystem(Path usePath, Path oclPath, Path soilPath)
+            throws IOException {
+        Path useFile = usePath.toAbsolutePath().normalize();
+        MSystem system = new MSystem(compileSpecification(useFile,
+                specification(useFile, oclPath)));
+        replaySoil(system, soilPath.toAbsolutePath().normalize());
+        return system;
+    }
+
+    private static String specification(Path useFile, Path oclFile) throws IOException {
+        String source = Files.readString(useFile, StandardCharsets.UTF_8);
+        if (oclFile == null) return source;
+        return source + System.lineSeparator() + "constraints" + System.lineSeparator()
+                + Files.readString(oclFile, StandardCharsets.UTF_8);
+    }
+
     private static MModel compileUse(Path path, String source) {
         if (OPERATION_CONTEXT.matcher(source).find()) {
             throw profile(path, "operation contexts and pre/postconditions are outside "
                     + "the executable invariant profile");
         }
+        return compileSpecification(path, source);
+    }
+
+    private static MModel compileSpecification(Path path, String source) {
         StringWriter diagnostics = new StringWriter();
         MModel model = USECompiler.compileSpecification(
                 source, path.toString(),
@@ -340,22 +361,56 @@ public final class UseSoilInputAdapter {
 
     private static void replaySoil(MSystem system, Path path) throws IOException {
         StableIdDisambiguator ids = new StableIdDisambiguator();
-        for (ShellSource command : shellCommands(path)) {
-            NormalizedCommand normalized = normalizeCreation(command.text(), ids);
-            execute(system, path, command.line(), normalized.text());
-            // Full SOIL blocks/conditionals/loops can create objects below the
-            // top-level command. Reserve those runtime names so a later
-            // top-level duplicate still follows the canonical __n policy.
-            system.state().allObjects().stream().map(MObject::name)
-                    .forEach(ids::reserve);
-            for (Alias alias : normalized.aliases()) {
-                MObject object = system.state().objectByName(alias.physicalName());
-                if (object == null) {
-                    throw soilError(path, command.line(), "creation did not produce object `"
-                            + alias.physicalName() + "`");
+        CreatedObjectNames created = new CreatedObjectNames();
+        system.getEventBus().register(created);
+        try {
+            for (ShellSource command : shellCommands(path)) {
+                NormalizedCommand normalized = normalizeCreation(command.text(), ids);
+                created.names.clear();
+                execute(system, path, command.line(), normalized.text());
+                // Full SOIL blocks/conditionals/loops can create objects below the
+                // top-level command. Reserve the runtime names of the objects this
+                // command created and that still exist, so a later top-level
+                // duplicate still follows the canonical __n policy. Objects that
+                // existed before were reserved after their own command.
+                for (String name : created.names) {
+                    if (system.state().objectByName(name) != null) ids.reserve(name);
                 }
-                system.getVariableEnvironment().assign(alias.logicalName(), object.value());
+                bindAliases(system, path, command, normalized);
             }
+        } finally {
+            system.getEventBus().unregister(created);
+        }
+    }
+
+    /**
+     * Collects the names of objects created while one command runs. USE reports
+     * an association-class object only through its link insertion event.
+     */
+    private static final class CreatedObjectNames {
+        final List<String> names = new ArrayList<>();
+
+        @Subscribe
+        public void objectCreated(ObjectCreatedEvent event) {
+            names.add(event.getCreatedObject().name());
+        }
+
+        @Subscribe
+        public void linkInserted(LinkInsertedEvent event) {
+            if (event.getLink() instanceof MLinkObject linkObject) names.add(linkObject.name());
+        }
+    }
+
+    /** Bind each source name of a renamed creation to the object USE actually created. */
+    private static void bindAliases(MSystem system, Path path, ShellSource command,
+                                    NormalizedCommand normalized) {
+        for (Alias alias : normalized.aliases()) {
+            MObject object = system.state().objectByName(alias.physicalName());
+            if (object == null) {
+                throw soilError(path, command.line(), "creation did not produce object `"
+                        + alias.physicalName() + "`");
+            }
+            system.getVariableEnvironment().assign(alias.logicalName(), object.value());
         }
     }
 

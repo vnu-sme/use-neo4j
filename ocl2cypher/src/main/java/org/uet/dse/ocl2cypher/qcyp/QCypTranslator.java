@@ -71,7 +71,7 @@ public final class QCypTranslator {
                 QNode.QExpr src = transE(acn.source);
                 return new QNode.QExpr.NavigateOne(acn.span, src, acn.associationClassKey,
                         acn.navigationSource, quals(acn.qualifiers), acn.type(),
-                        acn.receiverIsTarget, true);
+                        acn.receiverIsTarget, true, false);
             }
             return new QNode.QExpr.Materialize(acn.span, planForAcNavigation(acn));
         }
@@ -199,7 +199,7 @@ public final class QCypTranslator {
         QNode.QExpr src = transE(acn.source);
         List<QNode.QExpr> quals = quals(acn.qualifiers);
         return new QNode.QPlan.NavigateMany(acn.span, src, acn.associationClassKey,
-                acn.navigationSource, quals, acn.type(), acn.receiverIsTarget, true);
+                acn.navigationSource, quals, acn.type(), acn.receiverIsTarget, true, false);
     }
 
     private static List<QNode.QExpr> quals(List<CoreExpr> xs) {

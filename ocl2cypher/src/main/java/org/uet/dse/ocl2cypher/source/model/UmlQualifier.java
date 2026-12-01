@@ -3,7 +3,6 @@ package org.uet.dse.ocl2cypher.source.model;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import org.uet.dse.ocl2cypher.runtime.OclEquality;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
 
@@ -33,7 +32,7 @@ public record UmlQualifier(String name, OclType declaredType, List<OclValue> fin
                                 + declaredType);
             }
             if (seen.stream().anyMatch(existing ->
-                    OclEquality.equal(existing, value) == OclEquality.BoolKind.TRUE)) {
+                    existing.equals(value))) {
                 throw new IllegalArgumentException("duplicate value in qualifier domain " + name);
             }
             seen.add(value);

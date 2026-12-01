@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.source.omg;
 
+import org.uet.dse.ocl2cypher.source.model.SnapshotObserver;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -142,7 +144,7 @@ public final class ElaboratedSourceInterpreter {
         List<OclValue> qualifiers = evalQualifiers(schema, snapshot, env,
                 property.qualifier);
         if (qualifiers == null) return new OclValue.BottomValue(property.type);
-        List<String> targets = snapshot.linkTargets(schema, navigation.roleName(), stableId,
+        List<String> targets = SnapshotObserver.linkTargets(snapshot, schema, navigation.roleName(), stableId,
                 navigation.reverse(), qualifiers);
         return objectResult(property.type, targets);
     }
@@ -155,7 +157,7 @@ public final class ElaboratedSourceInterpreter {
         List<OclValue> qualifiers = evalQualifiers(schema, snapshot, env,
                 navigation.qualifier);
         if (qualifiers == null) return new OclValue.BottomValue(navigation.type);
-        List<String> objects = snapshot.associationClassObjects(schema,
+        List<String> objects = SnapshotObserver.associationClassObjects(snapshot, schema,
                 navigation.referredAssociationClass,
                 ((OclValue.ObjectValue) receiver).stableId(), qualifiers);
         return objectResult(navigation.type, objects);
@@ -193,7 +195,7 @@ public final class ElaboratedSourceInterpreter {
         OclOperation kind = OclOperation.resolved(operation.referredOperation);
         if (kind == OclOperation.ALL_INSTANCES) {
             String classKey = ((OmgAs.TypeExp) operation.source).referredType;
-            List<OclValue> instances = snapshot.objectsOfClass(schema, classKey).stream()
+            List<OclValue> instances = SnapshotObserver.objectsOfClass(snapshot, schema, classKey).stream()
                     .map(identity -> (OclValue) new OclValue.ObjectValue(
                             OclType.clazz(classKey), identity))
                     .toList();
@@ -320,8 +322,7 @@ public final class ElaboratedSourceInterpreter {
                 bodyEnvironment.bind(binder, occurrence);
                 OclValue image = eval(schema, snapshot, bodyEnvironment, iterator.body);
                 for (OclValue existing : images) {
-                    if (org.uet.dse.ocl2cypher.runtime.OclEquality.equal(image, existing)
-                            == org.uet.dse.ocl2cypher.runtime.OclEquality.BoolKind.TRUE) {
+                    if (image.equals(existing)) {
                         return Boolean3.FALSE;
                     }
                 }

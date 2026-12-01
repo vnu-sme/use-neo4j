@@ -276,8 +276,10 @@ ngoại suy thời gian từ hai run này sang các kích thước chưa đo.
 === Dò ngưỡng thực tế với `-LargeMode`
 
 `-LargeMode` tái sử dụng graph đã dựng/kiểm tra một lần khi biên dịch 22
-invariant và tạo index `(modelKey, _stableKey)` cho endpoint tạm trong pha
-materialization. Luật graph, văn bản Cypher, Q cross-check và so sánh USE/Neo4j
+invariant. Các số đo dưới đây được ghi với phiên bản còn tạo index
+`(modelKey, _stableKey)` cho endpoint tạm trong pha materialization; từ đợt dọn
+mã 2026-11-30, quan hệ được nối với node qua `elementId` nên không còn
+`_stableKey` và index này. Luật graph, văn bản Cypher, Q cross-check và so sánh USE/Neo4j
 không đổi. Index benchmark vẫn tồn tại trong schema Neo4j sau cleanup dữ liệu;
 `_stableKey` trên các node thí nghiệm được xóa trước khi commit. Tại 2.000
 Person, cả 22 tệp Cypher có checksum giống run thường.

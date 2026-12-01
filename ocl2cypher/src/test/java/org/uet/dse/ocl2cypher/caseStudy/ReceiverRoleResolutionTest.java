@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.caseStudy;
 
+import org.uet.dse.ocl2cypher.source.model.SnapshotObserver;
+
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -22,7 +24,7 @@ class ReceiverRoleResolutionTest {
             assertEquals(row.get(2), e.schema().navigation(row.get(0), row.get(1)).association().name());
         assertThrows(IllegalArgumentException.class, () -> e.schema().associationByRole("car"));
         assertEquals(List.of("car1", "car2", "car3", "car4"),
-                e.snapshot().linkTargets(e.schema(), "car", "branch"));
+                SnapshotObserver.linkTargets(e.snapshot(), e.schema(), "car", "branch"));
         assertEquals(java.util.Set.of("cargroup_empty"), java.util.Set.copyOf(CoreOracle.violationsOclEq(
                 "context CarGroup inv HasCar: self.car->notEmpty()", e.schema(), e.snapshot())));
     }

@@ -7,7 +7,6 @@ import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
 import org.uet.dse.ocl2cypher.graph.GraphKey;
 import org.uet.dse.ocl2cypher.graph.GraphObservation;
-import org.uet.dse.ocl2cypher.runtime.OclEquality;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
 import org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter.ExecutionResult;
@@ -30,19 +29,10 @@ final class Neo4jValueCodec {
     private static void requireUniqueSetItems(List<OclValue> items, String message) {
         for (int i = 0; i < items.size(); i++) {
             for (int j = i + 1; j < items.size(); j++) {
-                if (OclEquality.equal(items.get(i), items.get(j)) == OclEquality.BoolKind.TRUE) {
+                if (items.get(i).equals(items.get(j))) {
                     throw new IllegalArgumentException(message);
                 }
             }
-        }
-    }
-
-    private static void requireExactFiniteBinary64(java.math.BigDecimal value) {
-        double encoded = value.doubleValue();
-        if (!Double.isFinite(encoded)
-                || new java.math.BigDecimal(encoded).compareTo(value) != 0) {
-            throw new IllegalArgumentException(
-                    "Real payload is not exactly representable as finite binary64: " + value);
         }
     }
 

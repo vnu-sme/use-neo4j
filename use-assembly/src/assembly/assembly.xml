@@ -25,6 +25,8 @@
             <includes>
                 <include>*</include>
             </includes>
+            <!-- Keep the Linux/macOS start script executable in the tar.gz. -->
+            <fileMode>0755</fileMode>
         </fileSet>
         <fileSet>
             <!-- Script files to easily start USE -->

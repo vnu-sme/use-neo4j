@@ -3,7 +3,6 @@ package org.uet.dse.ocl2cypher.graph;
 import java.util.*;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
 import org.uet.dse.ocl2cypher.diagnostics.Stage;
-import org.uet.dse.ocl2cypher.runtime.OclEquality;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
 import org.uet.dse.ocl2cypher.source.model.*;
 
@@ -75,7 +74,7 @@ final class SnapshotValidator {
             var value = (OclValue) stored.value();
             if (declaration.finiteDomainComplete()
                     && declaration.finiteDomain().stream().noneMatch(domainValue ->
-                            OclEquality.equal(domainValue, value) == OclEquality.BoolKind.TRUE)) {
+                            domainValue.equals(value))) {
                 return failure("VALIDREP_QUALIFIER_DOMAIN",
                         "qualifier value is outside the declared finite domain for "
                                 + association.name() + "." + declaration.name());

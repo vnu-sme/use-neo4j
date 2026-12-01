@@ -51,7 +51,7 @@ public final class GraphTestObserver {
             return new OclValue.BottomValue(attr.declaredType());
         }
         GraphModel.Node slot = g.node(hit.targetKey());
-        return GraphValueCodec.decode(attr.declaredType(), slot.properties());
+        return GraphValueDecoder.decode(attr.declaredType(), slot.properties());
     }
 
     /** ATTRIBUTE observer: object → slot → value node, typing-guarded by attributeKey. */

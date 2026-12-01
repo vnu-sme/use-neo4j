@@ -220,11 +220,11 @@ public abstract sealed class OclValue
         public abstract int size();
 
         /**
-         * True iff at least one member equals {@code sought} using
-         * total OCL equality (so a bottom inside a collection is findable).
-         * This is exactly what checkers of carrier-membership need, not Java {@code equals} of the whole value.
+         * True iff at least one member equals {@code sought} under total OCL
+         * equality, which {@link OclValue#equals} implements (a bottom inside a
+         * collection is therefore findable).
          */
-        public abstract boolean containsUsingOclEquality(OclValue sought);
+        public abstract boolean contains(OclValue sought);
     }
 
     /**
@@ -242,17 +242,10 @@ public abstract sealed class OclValue
             if (!type.isCollection() || type.kind() != OclType.Kind.SET) {
                 throw new IllegalArgumentException("SetValue requires a set type");
             }
-            java.util.List<OclValue> dedup = new java.util.ArrayList<>();
-            outer:
-            for (OclValue incoming : Objects.requireNonNull(members, "members")) {
-                for (OclValue existing : dedup) {
-                    if (OclEquality.equal(incoming, existing) == OclEquality.BoolKind.TRUE) {
-                        continue outer;
-                    }
-                }
-                dedup.add(incoming);
-            }
-            this.members = java.util.List.copyOf(dedup);
+            // equals/hashCode implement total OCL equality, so a LinkedHashSet
+            // removes duplicates and keeps the first occurrence order.
+            this.members = java.util.List.copyOf(new java.util.LinkedHashSet<>(
+                    Objects.requireNonNull(members, "members")));
         }
 
         public java.util.List<OclValue> members() {
@@ -270,26 +263,15 @@ public abstract sealed class OclValue
         }
 
         @Override
-        public boolean containsUsingOclEquality(OclValue sought) {
-            for (OclValue m : members) {
-                if (OclEquality.equal(m, sought) == OclEquality.BoolKind.TRUE) {
-                    return true;
-                }
-            }
-            return false;
+        public boolean contains(OclValue sought) {
+            return members.contains(sought);
         }
 
         @Override
         public boolean equals(Object o) {
-            if (!(o instanceof SetValue v) || !v.type.equals(type) || v.members.size() != members.size()) {
-                return false;
-            }
-            for (OclValue m : members) {
-                if (!v.containsUsingOclEquality(m)) {
-                    return false;
-                }
-            }
-            return true;
+            return o instanceof SetValue v && v.type.equals(type)
+                    && v.members.size() == members.size()
+                    && new java.util.HashSet<>(v.members).containsAll(members);
         }
 
         @Override
@@ -340,53 +322,22 @@ public abstract sealed class OclValue
         }
 
         @Override
-        public boolean containsUsingOclEquality(OclValue sought) {
-            for (OclValue v : occurrences) {
-                if (OclEquality.equal(v, sought) == OclEquality.BoolKind.TRUE) {
-                    return true;
-                }
-            }
-            return false;
+        public boolean contains(OclValue sought) {
+            return occurrences.contains(sought);
         }
 
         @Override
         public boolean equals(Object o) {
-            if (!(o instanceof BagValue v) || !v.type.equals(type)) {
-                return false;
-            }
-            java.util.Map<OclValue, Integer> a = multiplicity();
-            java.util.Map<OclValue, Integer> b = v.multiplicity();
-            if (a.size() != b.size()) {
-                return false;
-            }
-            // Total guest bottom-bottom equality forms a single bucket, so bottom
-            // occurrences can be compared using representatives rather than Java identity.
-            for (java.util.Map.Entry<OclValue, Integer> e : a.entrySet()) {
-                if (!b.containsKey(e.getKey()) || !b.get(e.getKey()).equals(e.getValue())) {
-                    return false;
-                }
-            }
-            return true;
+            return o instanceof BagValue v && v.type.equals(type)
+                    && v.occurrences.size() == occurrences.size()
+                    && v.multiplicity().equals(multiplicity());
         }
 
+        /** Occurrence count per value; bottoms of one type share a bucket. */
         private java.util.Map<OclValue, Integer> multiplicity() {
-            java.util.Map<OclValue, Integer> m = new java.util.LinkedHashMap<>();
-            // Two distinct BottomValue instances of the same element type are
-            // equal under total equality but not under Java equals (they carry
-            // distinct source identities inside the value). Collapsing their
-            // buckets therefore has to be done by total equality, not map-key
-            // identity; otherwise Bag{bottom, bottom} would never reach size 2.
+            java.util.Map<OclValue, Integer> m = new java.util.HashMap<>();
             for (OclValue v : occurrences) {
-                java.util.Optional<java.util.Map.Entry<OclValue, Integer>> hit =
-                        m.entrySet().stream()
-                                .filter(e -> OclEquality.equal(e.getKey(), v) == OclEquality.BoolKind.TRUE)
-                                .findFirst();
-                if (hit.isPresent()) {
-                    OclValue bucketKey = hit.get().getKey();
-                    m.put(bucketKey, m.get(bucketKey) + 1);
-                } else {
-                    m.put(v, 1);
-                }
+                m.merge(v, 1, Integer::sum);
             }
             return m;
         }

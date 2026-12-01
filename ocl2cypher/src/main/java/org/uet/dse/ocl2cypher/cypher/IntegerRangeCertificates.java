@@ -1,6 +1,6 @@
 package org.uet.dse.ocl2cypher.cypher;
 
-import static org.uet.dse.ocl2cypher.graph.GraphObservation.isDefinedAttributeValue;
+import static org.uet.dse.ocl2cypher.graph.GraphObservation.definedPayloads;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -9,7 +9,6 @@ import java.util.Optional;
 import java.util.function.Function;
 import org.uet.dse.ocl2cypher.core.CoreDeclaration;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.graph.GraphValueCodec;
 import org.uet.dse.ocl2cypher.qcyp.QNode;
 
 /** Snapshot-bound ranges of defined Integer results for native Cypher operations.
@@ -41,8 +40,6 @@ final class IntegerRangeCertificates {
         if (e instanceof QNode.QExpr.Unary u
                 && u.operator == org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_SUM)
             return sum(u.operand, variables);
-        if (e instanceof QNode.QExpr.CountFamily c && c.countKind == QNode.QKind.SUM)
-            return sum(c.source, variables);
         if (e instanceof QNode.QExpr.Constant c && c.literalValue instanceof BigInteger n) {
             return bounded(n, n);
         }
@@ -168,11 +165,7 @@ final class IntegerRangeCertificates {
         String attributeKey = attribute.ownerClassKey + "::" + attribute.attributeName;
         BigInteger lower = null;
         BigInteger upper = null;
-        for (GraphModel.Node node : graph.nodes()) {
-            if (!isDefinedAttributeValue(node, attributeKey)) {
-                continue;
-            }
-            String payload = node.properties().get(GraphValueCodec.PAYLOAD);
+        for (String payload : definedPayloads(graph, attributeKey)) {
             try {
                 BigInteger value = new BigInteger(payload);
                 if (!value.toString().equals(payload)) return Optional.empty();

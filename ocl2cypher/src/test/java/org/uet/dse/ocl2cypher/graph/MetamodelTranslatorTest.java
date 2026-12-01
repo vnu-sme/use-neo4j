@@ -57,10 +57,9 @@ class MetamodelTranslatorTest {
         assertEquals("ocl-integer-decimal",
                 catalogue.attribute("Person::age").valueProperty().codecId());
         var association = catalogue.association("Employment");
-        assertEquals("Employment::employees", association.forward().semanticSourceKey());
-        assertEquals(MetamodelTranslator.ResultKind.SET, association.forward().resultKind());
-        assertEquals("Employment::employer", association.reverse().semanticSourceKey());
-        assertEquals(MetamodelTranslator.ResultKind.SCALAR, association.reverse().resultKind());
+        assertEquals("Employment", association.semanticSourceKey());
+        assertTrue(schema.navigation("Company", "employees").toMany());
+        assertFalse(schema.navigation("Person", "employer").toMany());
         assertTrue(association.associationClass().isEmpty());
     }
 
@@ -170,8 +169,6 @@ class MetamodelTranslatorTest {
         var translated = MetamodelTranslator.translate(schema);
         assertTrue(translated.isSuccess(), () -> translated.diagnostics().toString());
         assertFalse(schema.navigation("Source", "target").toMany());
-        assertEquals(MetamodelTranslator.ResultKind.SCALAR,
-                translated.value().association("Never").forward().resultKind());
     }
 
     @Test

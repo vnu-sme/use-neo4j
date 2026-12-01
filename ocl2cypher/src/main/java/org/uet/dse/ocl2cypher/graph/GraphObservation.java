@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.graph;
 
+import java.util.ArrayList;
+import java.util.List;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 import org.uet.dse.ocl2cypher.source.model.UmlAttribute;
 
@@ -15,6 +17,17 @@ public final class GraphObservation {
                 && attributeKey.equals(node.properties().get("attributeKey"))
                 && GraphValueCodec.DEFINED.equals(
                         node.properties().get(GraphValueCodec.VALUE_STATE));
+    }
+
+    /** Payloads of the defined slots of one attribute, in graph order. */
+    public static List<String> definedPayloads(GraphModel graph, String attributeKey) {
+        List<String> payloads = new ArrayList<>();
+        for (GraphModel.Node node : graph.nodes()) {
+            if (isDefinedAttributeValue(node, attributeKey)) {
+                payloads.add(node.properties().get(GraphValueCodec.PAYLOAD));
+            }
+        }
+        return payloads;
     }
 
     /** DIRECT_TYPE observer: the unique InstanceOf target labelled UmlClass. */

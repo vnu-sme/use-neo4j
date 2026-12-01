@@ -1,0 +1,21 @@
+mvn -pl ocl2cypher,use-assembly -am -DskipTests package
+
+
+
+cd /home/bao/Downloads/KLTN/use-neo4j
+tar -xzf use-assembly/target/use-7.1.0.tar.gz -C use-assembly/target
+bash use-assembly/target/use-7.1.0/bin/use
+
+cd /home/bao/Downloads/KLTN/use-neo4j
+J2D_UISCALE=2.0 bash use-assembly/target/use-7.1.0/bin/use
+---mo 200%
+
+constraints -load /home/bao/Downloads/KLTN/use-neo4j/example/medical/invariants.ocl
+
+cd /home/bao/Downloads/KLTN/use-neo4j
+docker compose -f compose.neo4j.yaml up -d
+
+URI:       bolt://localhost:7687
+Database:  neo4j
+User:      neo4j
+Password:  ocl2cypher-demo-2026

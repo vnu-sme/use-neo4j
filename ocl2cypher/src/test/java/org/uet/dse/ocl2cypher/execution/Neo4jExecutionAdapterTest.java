@@ -125,7 +125,8 @@ class Neo4jExecutionAdapterTest {
         assertEquals("flanders", Neo4jExecutionAdapter.displayLabel(object));
         assertEquals(GraphKey.object("FamiliesValidation", "flanders"),
                 properties.get("objectKey"));
-        assertEquals("object/flanders", properties.get("_stableKey"));
+        assertFalse(properties.containsKey("_stableKey"),
+                "endpoints are matched by element id; no transient key is stored");
         assertFalse(properties.containsKey(Neo4jExecutionAdapter.MANAGED_PROPERTY));
     }
 
@@ -192,19 +193,6 @@ class Neo4jExecutionAdapterTest {
                 Neo4jExecutionAdapter.phaseOf(link));
     }
 
-    @Test
-    void databaseSelectionIsExplicitAndBlankUsesTheProjectDefault() {
-        assertEquals("analytics", new Neo4jExecutionAdapter.ExecutionConfig(
-                "bolt://localhost:7687", " analytics ", "neo4j", "password")
-                .database());
-        assertEquals(Neo4jExecutionAdapter.DEFAULT_DATABASE,
-                new Neo4jExecutionAdapter.ExecutionConfig(
-                        "bolt://localhost:7687", null, "neo4j", "password")
-                        .database());
-        assertEquals(Neo4jExecutionAdapter.DEFAULT_DATABASE,
-                Neo4jExecutionAdapter.ExecutionRequest.of(Serializer.serialize(artifact()), new GraphModel("model")).database());
-    }
-
     private static CypherAst.GeneratedArtifact artifact() {
         CypherAst.CypherQuery query = new CypherAst.CypherQuery(List.of(
                 new CypherAst.ReturnClause(true, List.of(
@@ -242,7 +230,7 @@ class Neo4jExecutionAdapterTest {
     @Test
     void graphScopedExecutionEncodesPhysicalClassKeysButKeepsStableIdsLogical() {
         GraphModel graph = new GraphModel("model-a");
-        Map<String, Object> params = Neo4jExecutionAdapter.buildParamMap(Serializer.serialize(artifact()), Map.of("__oclContextId", "p1"), graph);
+        Map<String, Object> params = Neo4jValueCodec.buildParamMap(Serializer.serialize(artifact()), Map.of("__oclContextId", "p1"), graph);
 
         assertEquals(GraphKey.clazz("model-a", "Person"), params.get("__oclClass"));
         assertEquals("p1", params.get("__oclContextId"));

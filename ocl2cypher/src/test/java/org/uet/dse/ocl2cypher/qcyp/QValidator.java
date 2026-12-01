@@ -148,26 +148,6 @@ public final class QValidator {
         } else if (node instanceof QNode.QExpr.CollectionLiteral literal) {
             expressions(literal.elements, path + ".elements", context);
             validateCollectionLiteral(literal, path, context);
-        } else if (node instanceof QNode.QExpr.IncludesFamily includes) {
-            expression(includes.source, path + ".source", context);
-            expression(includes.element, path + ".element", context);
-            validateIncludes(includes, path, context);
-        } else if (node instanceof QNode.QExpr.CountFamily count) {
-            expression(count.source, path + ".source", context);
-            if (count.element != null) {
-                expression(count.element, path + ".element", context);
-            }
-            validateCount(count, path, context);
-        } else if (node instanceof QNode.QExpr.SetAlgebra algebra) {
-            expression(algebra.left, path + ".left", context);
-            expression(algebra.right, path + ".right", context);
-            boolean operator = algebra.operator == CoreExpr.BinaryOp.SET_UNION
-                    || algebra.operator == CoreExpr.BinaryOp.SET_INTERSECTION;
-            if (!operator || algebra.left.type.kind() != OclType.Kind.SET
-                    || !algebra.right.type.equals(algebra.left.type)
-                    || !algebra.type.equals(algebra.left.type)) {
-                context.error(path, "invalid set-algebra signature");
-            }
         } else if (node instanceof QNode.QExpr.Materialize materialize) {
             plan(materialize.plan, path + ".plan", context);
             if (!materialize.plan.type.isCollection()) {
@@ -328,42 +308,6 @@ public final class QValidator {
             requireType(node.elements.get(index).type, node.type.elementType(),
                     path + ".elements[" + index + "]", context);
         }
-    }
-
-    private static void validateIncludes(QNode.QExpr.IncludesFamily node,
-                                         String path, Context context) {
-        if (!node.source.type.isCollection()) {
-            context.error(path + ".source.type", "includes source must be a collection");
-            return;
-        }
-        boolean scalar = node.includesKind == QNode.QKind.INCLUDES
-                || node.includesKind == QNode.QKind.EXCLUDES;
-        boolean collection = node.includesKind == QNode.QKind.INCLUDES_ALL
-                || node.includesKind == QNode.QKind.EXCLUDES_ALL;
-        OclType expected = scalar ? node.source.type.elementType() : node.source.type;
-        if ((!scalar && !collection) || !node.element.type.equals(expected)
-                || !node.type.equals(OclType.BOOLEAN)) {
-            context.error(path, "invalid includes-family signature");
-        }
-    }
-
-    private static void validateCount(QNode.QExpr.CountFamily node,
-                                      String path, Context context) {
-        if (!node.source.type.isCollection()) {
-            context.error(path + ".source.type", "count-family source must be a collection");
-            return;
-        }
-        boolean valid = switch (node.countKind) {
-            case COUNT -> node.element != null
-                    && node.element.type.equals(node.source.type.elementType())
-                    && node.type.equals(OclType.INTEGER);
-            case SIZE -> node.element == null && node.type.equals(OclType.INTEGER);
-            case IS_EMPTY, NOT_EMPTY -> node.element == null && node.type.equals(OclType.BOOLEAN);
-            case SUM -> node.element == null && node.source.type.elementType().isNumeric()
-                    && node.type.equals(node.source.type.elementType());
-            default -> false;
-        };
-        if (!valid) context.error(path, "invalid count-family signature");
     }
 
     private static void declareIterator(CoreDeclaration declaration, OclType sourceType,

@@ -1,0 +1,35 @@
+model REL
+
+class RELSchema
+end
+
+class Relation
+attributes
+  name : String
+end
+
+class RELAttribute
+attributes
+  name  : String
+  isKey : Boolean
+end
+
+composition SchemaRelations between
+  RELSchema[0..1] role schema
+  Relation[*]     role relations
+end
+
+composition RelationAttrs between
+  Relation[0..1]  role relation
+  RELAttribute[*] role attrs
+end
+
+constraints
+context Relation inv REL_HAS_ATTR:
+  self.attrs->exists(a | true)
+
+context Relation inv REL_HAS_KEY:
+  self.attrs->exists(a | a.isKey)
+
+context Relation inv REL_UNIQUE_ATTR_NAME:
+  self.attrs->forAll(a1, a2 | a1 <> a2 implies a1.name <> a2.name)

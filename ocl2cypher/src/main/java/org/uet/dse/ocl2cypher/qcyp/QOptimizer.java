@@ -3,6 +3,8 @@ package org.uet.dse.ocl2cypher.qcyp;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.uet.dse.ocl2cypher.core.CoreDeclaration;
+import org.uet.dse.ocl2cypher.core.CoreExpr;
+import org.uet.dse.ocl2cypher.runtime.OclType;
 
 /**
  * Scope-preserving optimizations from {@code Q} to {@code Q_opt}.
@@ -33,10 +35,16 @@ public final class QOptimizer extends QRewriter {
 
     @Override
     public QNode.QExpr expression(QNode.QExpr expression) {
+        // Match isUnique before rewriting children: its two operands share one
+        // plan object, and rewriting each occurrence separately would give them
+        // different fresh binders, so the pattern would no longer be recognised.
+        if (expression instanceof QNode.QExpr.Binary binary) {
+            QNode.QExpr.Materialize images = isUniqueImages(binary);
+            if (images != null) return shareIsUniqueImages(binary, expression(images));
+        }
         QNode.QExpr result = super.expression(expression);
-        if (!(result instanceof QNode.QExpr.Binary binary)) return result;
-        QNode.QExpr shared = shareIsUniqueImages(binary);
-        return shared != binary ? shared : shareNavigationAcrossOperands(binary);
+        return result instanceof QNode.QExpr.Binary binary
+                ? shareNavigationAcrossOperands(binary) : result;
     }
 
     private QNode.QExpr shareNavigationAcrossOperands(QNode.QExpr.Binary binary) {
@@ -66,40 +74,44 @@ public final class QOptimizer extends QRewriter {
     }
 
     /**
+     * The projected Bag {@code B} of the isUnique cardinality pattern
+     * {@code size(B) = size(B->asSet())}, or {@code null} when absent.
+     */
+    private static QNode.QExpr.Materialize isUniqueImages(QNode.QExpr.Binary binary) {
+        if (binary.operator == CoreExpr.BinaryOp.VALUE_EQUAL
+                && binary.left instanceof QNode.QExpr.Unary leftSize
+                && binary.right instanceof QNode.QExpr.Unary rightSize
+                && leftSize.operator == CoreExpr.UnaryOp.COLLECTION_SIZE
+                && rightSize.operator == CoreExpr.UnaryOp.COLLECTION_SIZE
+                && leftSize.operand instanceof QNode.QExpr.Materialize allImages
+                && rightSize.operand instanceof QNode.QExpr.Materialize distinctImages
+                && distinctImages.plan instanceof QNode.QPlan.Distinct distinct
+                && QKeys.structuralKey(allImages.plan)
+                        .equals(QKeys.structuralKey(distinct.source))) {
+            return allImages;
+        }
+        return null;
+    }
+
+    /**
      * Canonicalize the isUnique cardinality pattern so its projected Bag is
      * evaluated once and its iterator declaration has exactly one owner.
      */
-    private QNode.QExpr shareIsUniqueImages(QNode.QExpr.Binary binary) {
-        if (binary.operator != org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.VALUE_EQUAL
-                || !(binary.left instanceof QNode.QExpr.Unary leftSize)
-                || !(binary.right instanceof QNode.QExpr.Unary rightSize)
-                || leftSize.operator
-                        != org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_SIZE
-                || rightSize.operator
-                        != org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_SIZE
-                || !(leftSize.operand instanceof QNode.QExpr.Materialize allImages)
-                || !(rightSize.operand instanceof QNode.QExpr.Materialize distinctImages)
-                || !(distinctImages.plan instanceof QNode.QPlan.Distinct distinct)
-                || !NormQ.structuralKey(allImages.plan)
-                        .equals(NormQ.structuralKey(distinct.source))) {
-            return binary;
-        }
-
+    private QNode.QExpr shareIsUniqueImages(QNode.QExpr.Binary binary, QNode.QExpr images) {
         CoreDeclaration binder = new CoreDeclaration(nextDeclarationId++,
-                "__oclIsUniqueImages", CoreDeclaration.Kind.LET, allImages.type);
+                "__oclIsUniqueImages", CoreDeclaration.Kind.LET, images.type);
         QNode.QExpr variable = new QNode.QExpr.Variable(binary.span, binder);
         QNode.QExpr sharedLeftSize = new QNode.QExpr.Unary(binary.span,
-                org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_SIZE,
-                variable, org.uet.dse.ocl2cypher.runtime.OclType.INTEGER);
+                CoreExpr.UnaryOp.COLLECTION_SIZE, variable, OclType.INTEGER);
         QNode.QPlan distinctFromVariable = new QNode.QPlan.Distinct(binary.span,
                 new QNode.QPlan.FromCollection(binary.span, variable));
         QNode.QExpr sharedRightSize = new QNode.QExpr.Unary(binary.span,
-                org.uet.dse.ocl2cypher.core.CoreExpr.UnaryOp.COLLECTION_SIZE,
+                CoreExpr.UnaryOp.COLLECTION_SIZE,
                 new QNode.QExpr.Materialize(binary.span, distinctFromVariable),
-                org.uet.dse.ocl2cypher.runtime.OclType.INTEGER);
+                OclType.INTEGER);
         QNode.QExpr comparison = new QNode.QExpr.Binary(binary.span, binary.operator,
                 sharedLeftSize, sharedRightSize, binary.type);
-        return new QNode.QExpr.Let(binary.span, binder, allImages, comparison);
+        return new QNode.QExpr.Let(binary.span, binder, images, comparison);
     }
 
     private static boolean isLocal(QNode.QExpr expression) {
@@ -115,7 +127,7 @@ public final class QOptimizer extends QRewriter {
             Map<String, QNode.QExpr.NavigateOne> out) {
         if (!isLocal(expression)) return;
         if (expression instanceof QNode.QExpr.NavigateOne navigation) {
-            out.putIfAbsent(NormQ.structuralKey(navigation), navigation);
+            out.putIfAbsent(QKeys.structuralKey(navigation), navigation);
         }
         for (QNode child : expression.children()) {
             if (child instanceof QNode.QExpr value) collectLocalNavigations(value, out);
@@ -127,7 +139,7 @@ public final class QOptimizer extends QRewriter {
             @Override public QNode.QExpr expression(QNode.QExpr expression) {
                 if (!isLocal(expression)) return expression;
                 if (expression instanceof QNode.QExpr.NavigateOne navigation
-                        && NormQ.structuralKey(navigation).equals(key)) return variable;
+                        && QKeys.structuralKey(navigation).equals(key)) return variable;
                 return super.expression(expression);
             }
         };

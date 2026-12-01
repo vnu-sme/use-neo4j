@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.Set;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
 import org.uet.dse.ocl2cypher.diagnostics.Stage;
-import org.uet.dse.ocl2cypher.runtime.OclEquality;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 import org.uet.dse.ocl2cypher.source.model.Snapshot;
@@ -160,7 +159,7 @@ public final class ValidRepChecker {
                 // Preserve the codec's precise fail-closed diagnostic (for
                 // example G_CODEC_ID/G_CODEC_BOOLEAN) before reporting a
                 // generic representation-metadata mismatch.
-                GraphValueCodec.decode(declared.declaredType(), properties);
+                GraphValueDecoder.decode(declared.declaredType(), properties);
                 if (slotNode.projection() != GraphModel.Projection.INSTANCE
                         || !"ATTRIBUTE_VALUE".equals(slotNode.observationRole())
                         || !slotNode.labels().contains("AttributeValue")
@@ -210,7 +209,7 @@ public final class ValidRepChecker {
                         .orElseGet(() -> new OclValue.BottomValue(attr.declaredType()));
                 OclValue observed = GraphTestObserver.attribute(g, sm, o.stableId(),
                         attr.ownerClassKey(), attr.name());
-                if (OclEquality.equal(expected, observed) != OclEquality.BoolKind.TRUE) {
+                if (!expected.equals(observed)) {
                     return failure("VALIDREP_ATTRIBUTE", "attribute observation differs for "
                             + o.stableId() + "." + attr.name());
                 }
@@ -576,8 +575,7 @@ public final class ValidRepChecker {
             }
             if (declaration.finiteDomainComplete()
                     && declaration.finiteDomain().stream().noneMatch(domainValue ->
-                            OclEquality.equal(domainValue, value)
-                                    == OclEquality.BoolKind.TRUE)) {
+                            domainValue.equals(value))) {
                 return failure("VALIDREP_QUALIFIER_DOMAIN",
                         "qualifier value is outside the declared finite domain for "
                                 + association.name() + "." + declaration.name());

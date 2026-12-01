@@ -13,7 +13,16 @@ import org.uet.dse.ocl2cypher.source.model.*;
  * compiled here: replay requests come from the separate invariant file.
  * N-ary tuples are preserved, never flattened into binary links. */
 final class CarRentalFixture {
-    record Executable(SchemaModel schema, Snapshot snapshot) {}
+    record Executable(SchemaModel schema, Snapshot snapshot) {
+        /** The same declarations and snapshot under another model namespace. */
+        Executable inNamespace(String modelKey) {
+            var scoped = SchemaModel.builder(modelKey);
+            schema.classes().forEach(scoped::clazz);
+            schema.attributes().forEach(scoped::attribute);
+            schema.associations().forEach(scoped::association);
+            return new Executable(scoped.build(), snapshot);
+        }
+    }
     record End(String className, String role, int lower, int upper) {}
     record Association(String name, List<End> ends) {
         Association { ends = List.copyOf(ends); }

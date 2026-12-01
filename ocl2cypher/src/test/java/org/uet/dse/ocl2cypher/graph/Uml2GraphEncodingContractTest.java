@@ -71,7 +71,7 @@ class Uml2GraphEncodingContractTest {
                 String key = edge.stableKey();
                 // Use the other role's well-formed key, while keeping this edge's endpoints.
                 if (!crossEndpoints) {
-                    key = GraphKey.decode(other.stableKey()).kind() == GraphKey.Kind.OBJECT_TYPING
+                    key = GraphKeyDecoder.decode(other.stableKey()).kind() == GraphKey.Kind.OBJECT_TYPING
                             ? GraphKey.of("typing", GraphKey.Kind.OBJECT_TYPING, "wrong")
                             : GraphKey.of("typing", GraphKey.Kind.SLOT_TYPING, "wrong", "key");
                 }

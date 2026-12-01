@@ -1,21 +1,17 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.support.TestPipeline;
+
+import org.uet.dse.ocl2cypher.source.model.SnapshotObserver;
+
 import java.math.BigInteger;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import org.uet.dse.ocl2cypher.api.FrontendCompiler;
 import org.uet.dse.ocl2cypher.core.CoreInterpreter;
-import org.uet.dse.ocl2cypher.core.CoreInvariant;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
-import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
-import org.uet.dse.ocl2cypher.qcyp.QQuery;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
-import org.uet.dse.ocl2cypher.source.omg.OmgAs;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 import org.uet.dse.ocl2cypher.source.model.Snapshot;
 import org.uet.dse.ocl2cypher.source.model.UmlAssociation;
@@ -36,24 +32,6 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class DifferentialCoreQQExtendedTest {
 
-    private record Pipeline(SchemaModel sm, Snapshot sn, GraphModel g,
-                           CoreInvariant unit, QQuery query) {
-    }
-
-    private static Pipeline build(String ocl, SchemaModel sm, Snapshot sn) {
-        var fe = FrontendCompiler.compile(ocl, sm);
-        assertTrue(fe.isSuccess(), () -> "frontend: " + fe.diagnostics());
-        OmgAs.OmgDocument doc = fe.value().get(0);
-        var low = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(low.isSuccess(), () -> "lowering: " + low.diagnostics());
-        CoreInvariant unit = low.value();
-        var gb = GraphBuilder.build(sm, sn);
-        assertTrue(gb.isSuccess(), () -> "graph: " + gb.diagnostics());
-        var q = QCypTranslator.translate(unit);
-        assertTrue(q.isSuccess(), () -> "translate: " + q.diagnostics());
-        return new Pipeline(sm, sn, gb.value().graph(), unit, q.value());
-    }
-
     private static OclValue i(long v) {
         return new OclValue.IntegerValue(BigInteger.valueOf(v));
     }
@@ -63,17 +41,17 @@ class DifferentialCoreQQExtendedTest {
     }
 
     /** Per-object differential: Core body value and Q body value must agree. */
-    private static void assertPerObjectAgreement(Pipeline p) {
-        for (var sid : p.sn.objectsOfClass(p.sm, p.unit.contextClassKey())) {
+    private static void assertPerObjectAgreement(TestPipeline p) {
+        for (var sid : SnapshotObserver.objectsOfClass(p.snapshot(), p.schema(), p.core().contextClassKey())) {
             CoreInterpreter.Env cenv = new CoreInterpreter.Env();
-            cenv.bind(p.unit.selfVariable(),
-                    new OclValue.ObjectValue(OclType.clazz(p.unit.contextClassKey()), sid));
-            OclValue cv = CoreInterpreter.evalUnit(p.sm, p.sn, p.unit, cenv);
+            cenv.bind(p.core().selfVariable(),
+                    new OclValue.ObjectValue(OclType.clazz(p.core().contextClassKey()), sid));
+            OclValue cv = CoreInterpreter.evalUnit(p.schema(), p.snapshot(), p.core(), cenv);
 
             CoreInterpreter.Env qenv = new CoreInterpreter.Env();
-            qenv.bind(p.unit.selfVariable(),
-                    new OclValue.ObjectValue(OclType.clazz(p.unit.contextClassKey()), sid));
-            OclValue qv = QInterpreter.evalExpr(p.sm, p.g, qenv, p.query.expressionBody());
+            qenv.bind(p.core().selfVariable(),
+                    new OclValue.ObjectValue(OclType.clazz(p.core().contextClassKey()), sid));
+            OclValue qv = QInterpreter.evalExpr(p.schema(), p.graph(), qenv, p.query().expressionBody());
 
             assertEquals(cv, qv, "core " + cv + " vs q " + qv + " on " + sid);
         }
@@ -99,12 +77,12 @@ class DifferentialCoreQQExtendedTest {
                 .object("empty-co", "Company")
                 .build();
         // collect(e | e.name)->includes('Bob'): acme true, empty-co false (violates).
-        Pipeline p = build(
+        TestPipeline p = TestPipeline.compile(
                 "context Company inv HasBob:\n"
                         + "  self.employees->collect(e | e.name)->includes('Bob')",
                 sm, sn);
 
-        List<String> qViol = QInterpreter.violations(sm, p.g, p.unit, p.query);
+        List<String> qViol = QInterpreter.violations(sm, p.graph(), p.core(), p.query());
         assertEquals(Set.of("empty-co"), Set.copyOf(qViol),
                 "acme has Bob; empty-co has no employees so includes is false");
         assertPerObjectAgreement(p);
@@ -136,13 +114,13 @@ class DifferentialCoreQQExtendedTest {
         // reject(age > 18) keeps {Bob, Carol}; exists(name = 'Alice') is false
         // on the remainder => acme violates. empty-co: reject on empty is empty,
         // exists on empty is false => also violates.
-        Pipeline p = build(
+        TestPipeline p = TestPipeline.compile(
                 "context Company inv NoMinorAlice:\n"
                         + "  self.employees->reject(e | e.age > 18)"
                         + "->exists(e | e.name = 'Alice')",
                 sm, sn);
 
-        List<String> qViol = QInterpreter.violations(sm, p.g, p.unit, p.query);
+        List<String> qViol = QInterpreter.violations(sm, p.graph(), p.core(), p.query());
         assertEquals(Set.of("acme", "empty-co"), Set.copyOf(qViol),
                 "reject drops Alice (adult), so exists(Alice) is false on the remainder; "
                         + "empty-co has no employees so exists is false too");
@@ -169,12 +147,12 @@ class DifferentialCoreQQExtendedTest {
                 .build();
         // forAll(e | e.oclIsKindOf(Employee)): both e1 and m1 conform => acme passes.
         // empty-co: forAll on empty set is vacuously TRUE => no violation.
-        Pipeline p = build(
+        TestPipeline p = TestPipeline.compile(
                 "context Company inv AllEmployees:\n"
                         + "  self.employees->forAll(e | e.oclIsKindOf(Employee))",
                 sm, sn);
 
-        List<String> qViol = QInterpreter.violations(sm, p.g, p.unit, p.query);
+        List<String> qViol = QInterpreter.violations(sm, p.graph(), p.core(), p.query());
         assertEquals(Set.of(), Set.copyOf(qViol),
                 "acme: all employees are Employee (Manager conforms); "
                         + "empty-co: forAll on empty set is vacuously TRUE");
@@ -194,12 +172,12 @@ class DifferentialCoreQQExtendedTest {
                 .object("m1", "Manager").attribute("m1", "name", s("Mgr"))
                 .build();
         // Employee.allInstances()->notEmpty(): 3 instances (including subtype) => passes.
-        Pipeline p = build(
+        TestPipeline p = TestPipeline.compile(
                 "context Employee inv InAllInstances:\n"
                         + "  Employee.allInstances()->notEmpty()",
                 sm, sn);
 
-        List<String> qViol = QInterpreter.violations(sm, p.g, p.unit, p.query);
+        List<String> qViol = QInterpreter.violations(sm, p.graph(), p.core(), p.query());
         assertEquals(Set.of(), Set.copyOf(qViol),
                 "allInstances(Employee) includes the Manager subtype, so notEmpty is true");
         assertPerObjectAgreement(p);
@@ -228,11 +206,11 @@ class DifferentialCoreQQExtendedTest {
                 .build();
         // self.employees->size() > 2: acme has 3 employees (3 > 2 is true → passes);
         // startup has 1 employee (1 > 2 is false → violates).
-        Pipeline p = build(
+        TestPipeline p = TestPipeline.compile(
                 "context Company inv HasManyEmployees: self.employees->size() > 2",
                 sm, sn);
 
-        List<String> qViol = QInterpreter.violations(sm, p.g, p.unit, p.query);
+        List<String> qViol = QInterpreter.violations(sm, p.graph(), p.core(), p.query());
         assertEquals(Set.of("startup"), Set.copyOf(qViol),
                 "acme has 3 employees (3 > 2 passes); startup has 1 (1 > 2 violates)");
         assertPerObjectAgreement(p);

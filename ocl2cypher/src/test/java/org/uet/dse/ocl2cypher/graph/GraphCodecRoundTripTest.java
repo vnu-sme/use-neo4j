@@ -168,7 +168,7 @@ class GraphCodecRoundTripTest {
 
         GraphValueCodec.CodecException error = assertThrows(
                 GraphValueCodec.CodecException.class,
-                () -> GraphValueCodec.decode(OclType.BOOLEAN, properties));
+                () -> GraphValueDecoder.decode(OclType.BOOLEAN, properties));
 
         assertEquals("G_CODEC_BOOLEAN", error.code());
     }
@@ -185,10 +185,10 @@ class GraphCodecRoundTripTest {
                     GraphValueCodec.VALUE_TYPE, type.toString(),
                     GraphValueCodec.VALUE_STATE, GraphValueCodec.BOTTOM,
                     GraphValueCodec.CODEC_ID, entry.getValue()));
-            assertEquals(new OclValue.BottomValue(type), GraphValueCodec.decode(type, properties));
+            assertEquals(new OclValue.BottomValue(type), GraphValueDecoder.decode(type, properties));
             properties.put(GraphValueCodec.CODEC_ID, entry.getValue() + "-v1");
             var error = assertThrows(GraphValueCodec.CodecException.class,
-                    () -> GraphValueCodec.decode(type, properties));
+                    () -> GraphValueDecoder.decode(type, properties));
             assertEquals("G_CODEC_ID", error.code());
         }
     }
@@ -252,7 +252,7 @@ class GraphCodecRoundTripTest {
                     properties.put(GraphValueCodec.PAYLOAD, encoded.payload());
                 }
                 assertEquals(family.getValue().get(i),
-                        GraphValueCodec.decode(family.getKey(), properties));
+                        GraphValueDecoder.decode(family.getKey(), properties));
                 for (int j = i + 1; j < images.size(); j++) {
                     assertFalse(encoded.equals(images.get(j)),
                             () -> "codec collision for " + family.getKey());

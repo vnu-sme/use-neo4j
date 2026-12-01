@@ -36,7 +36,7 @@ public final class Neo4jBrowserScript {
                                        Map<String, Object> publicParameters) {
         Objects.requireNonNull(serialized, "serialized");
         Objects.requireNonNull(graph, "graph");
-        Map<String, Object> parameters = Neo4jExecutionAdapter.buildParamMap(
+        Map<String, Object> parameters = Neo4jValueCodec.buildParamMap(
                 serialized, publicParameters, graph);
         return inlineParameters(serialized.cypherText(), parameters);
     }

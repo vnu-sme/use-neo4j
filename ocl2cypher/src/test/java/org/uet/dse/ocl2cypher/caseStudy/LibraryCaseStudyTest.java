@@ -13,18 +13,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.api.CoreOracle;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.core.CoreInvariant;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Realization;
 import org.uet.dse.ocl2cypher.cypher.Serializer;
-import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
-import org.uet.dse.ocl2cypher.qcyp.QQuery;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 import org.uet.dse.ocl2cypher.source.model.Snapshot;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
 
 /**
  * The complete-chain case study: {@code research/Case Study} replayed through
@@ -55,28 +51,6 @@ class LibraryCaseStudyTest {
             "LOAD CSV", "FOREACH", "OPTIONAL MATCH", "UNION", "ORDER BY",
             "SKIP", "LIMIT", "apoc.");
 
-    private record Compiled(CoreInvariant unit, QQuery query, GraphModel graph) {
-
-    }
-
-    private static Compiled compile(String ocl, SchemaModel sm, Snapshot sn) {
-        var fe = FrontendCompiler.compile(ocl, sm);
-        assertTrue(fe.isSuccess(), () -> "E_SM: " + fe.diagnostics() + " for " + ocl);
-        var doc = fe.value().get(0);
-        assertEquals(1, doc.constraints.size(), "one invariant per corpus entry");
-
-        var low = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(low.isSuccess(), () -> "N_SM: " + low.diagnostics() + " for " + ocl);
-
-        var gb = GraphBuilder.build(sm, sn);
-        assertTrue(gb.isSuccess(), () -> "F_G: " + gb.diagnostics());
-
-        var q = QCypTranslator.translate(low.value());
-        assertTrue(q.isSuccess(), () -> "T_G: " + q.diagnostics() + " for " + ocl);
-
-        return new Compiled(low.value(), q.value(), gb.value().graph());
-    }
-
     @Test
     void expectedViolationsMatchCoreAndQOverGraphOnEverySnapshot() throws Exception {
         Path dir = LibraryCorpus.corpusDir();
@@ -97,14 +71,14 @@ class LibraryCaseStudyTest {
                 Set<String> want = expected.get(row);
                 assertTrue(want != null, () -> "no expected row for " + row);
 
-                Compiled c = compile(inv.oclText(), sm, sn);
+                TestPipeline c = TestPipeline.compile(inv.oclText(), sm, sn);
 
                 Set<String> core = new TreeSet<>(
                         CoreOracle.violationsOclEq(inv.oclText(), sm, sn));
                 assertEquals(want, core, () -> "Core vs expected CSV for " + row);
 
                 Set<String> overGraph = new TreeSet<>(
-                        QInterpreter.violations(sm, c.graph(), c.unit(), c.query()));
+                        QInterpreter.violations(sm, c.graph(), c.core(), c.query()));
                 assertEquals(core, overGraph,
                         () -> "Q-over-G vs Core for " + row + " (bottom included)");
             }
@@ -119,7 +93,7 @@ class LibraryCaseStudyTest {
         Snapshot sn = LibraryCorpus.main();
 
         for (var inv : invariants) {
-            Compiled c = compile(inv.oclText(), sm, sn);
+            TestPipeline c = TestPipeline.compile(inv.oclText(), sm, sn);
 
             var r = Realization.realize(c.query(), c.graph(), DIALECT);
             String rejection = switch (inv.key()) {

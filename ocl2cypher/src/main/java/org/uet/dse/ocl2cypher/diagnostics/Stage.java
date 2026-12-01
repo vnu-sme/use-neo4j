@@ -15,6 +15,5 @@ public enum Stage {
     F_G,
     T_G,
     R,
-    S,
     EXECUTION
 }

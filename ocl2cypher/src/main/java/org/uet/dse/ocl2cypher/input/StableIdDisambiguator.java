@@ -26,17 +26,14 @@ public final class StableIdDisambiguator {
         if (raw.isBlank()) {
             throw new IllegalArgumentException("raw stable identity must not be blank");
         }
-        if (!usedIds.contains(raw)) {
-            usedIds.add(raw);
-            nextSuffix.put(raw, 1);
+        if (usedIds.add(raw)) {
             return raw;
         }
+        // Suffixes start at 1; the next free one is remembered per raw identity.
         int k = nextSuffix.getOrDefault(raw, 1);
         while (true) {
-            String candidate = raw + GENERATED_SUFFIX_SEPARATOR + k;
-            k++;
-            if (!usedIds.contains(candidate)) {
-                usedIds.add(candidate);
+            String candidate = raw + GENERATED_SUFFIX_SEPARATOR + k++;
+            if (usedIds.add(candidate)) {
                 nextSuffix.put(raw, k);
                 return candidate;
             }
@@ -52,8 +49,6 @@ public final class StableIdDisambiguator {
         if (id.isBlank()) {
             throw new IllegalArgumentException("stable identity must not be blank");
         }
-        if (usedIds.add(id)) {
-            nextSuffix.putIfAbsent(id, 1);
-        }
+        usedIds.add(id);
     }
 }

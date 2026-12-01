@@ -8,17 +8,14 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.api.FrontendCompiler;
 import org.uet.dse.ocl2cypher.core.CoreInterpreter;
-import org.uet.dse.ocl2cypher.core.CoreInvariant;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Neo4jCypherParserGate;
 import org.uet.dse.ocl2cypher.cypher.Realization;
 import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.graph.GraphModel;
 import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
-import org.uet.dse.ocl2cypher.qcyp.QQuery;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
 import org.uet.dse.ocl2cypher.source.omg.OmgAs;
@@ -27,6 +24,7 @@ import org.uet.dse.ocl2cypher.source.model.Snapshot;
 import org.uet.dse.ocl2cypher.source.model.UmlAssociation;
 import org.uet.dse.ocl2cypher.source.model.UmlAttribute;
 import org.uet.dse.ocl2cypher.source.model.UmlClass;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -244,22 +242,13 @@ class DeepHierarchyCaseStudyTest {
                 String testKey = snapId + "\t" + key;
 
                 // Compile once for both Core and Q paths
-                var fe = FrontendCompiler.compile(ocl, sm);
-                assertTrue(fe.isSuccess(), () -> "frontend " + testKey + ": " + fe.diagnostics());
-                OmgAs.OmgDocument doc = fe.value().get(0);
-                var low = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-                assertTrue(low.isSuccess(), () -> "lowering " + testKey + ": " + low.diagnostics());
+                TestPipeline p = TestPipeline.compile(ocl, sm, sn);
 
                 // Core violations
-                List<String> coreViol = CoreInterpreter.violations(sm, sn, low.value());
+                List<String> coreViol = CoreInterpreter.violations(sm, sn, p.core());
 
                 // Q violations
-                var gb = GraphBuilder.build(sm, sn);
-                assertTrue(gb.isSuccess(), () -> "graph " + testKey + ": " + gb.diagnostics());
-                var q = QCypTranslator.translate(low.value());
-                assertTrue(q.isSuccess(), () -> "translate " + testKey + ": " + q.diagnostics());
-                List<String> qViol = QInterpreter.violations(sm, gb.value().graph(),
-                        low.value(), q.value());
+                List<String> qViol = QInterpreter.violations(sm, p.graph(), p.core(), p.query());
 
                 // Differential: Core must equal Q-over-G
                 assertEquals(Set.copyOf(coreViol), Set.copyOf(qViol),
@@ -310,12 +299,12 @@ class DeepHierarchyCaseStudyTest {
     void allInstancesCoversInheritanceTree() {
         SchemaModel sm = schema();
         Snapshot sn = mainSnapshot();
-        Pipeline p = buildPipeline(
+        TestPipeline p = TestPipeline.compile(
                 "context Entity inv AllInInstances:\n"
                         + "  Entity.allInstances()->forAll(e | e.oclIsKindOf(Entity))",
                 sm, sn);
 
-        List<String> qViol = QInterpreter.violations(sm, p.g, p.unit, p.query);
+        List<String> qViol = QInterpreter.violations(sm, p.graph(), p.core(), p.query());
         assertEquals(Set.of(), Set.copyOf(qViol),
                 "allInstances(Entity) should include all subtypes");
     }
@@ -325,32 +314,14 @@ class DeepHierarchyCaseStudyTest {
     void intersectionWithEmptySetVacuouslyPasses() {
         SchemaModel sm = schema();
         Snapshot sn = mainSnapshot();
-        Pipeline p = buildPipeline(
+        TestPipeline p = TestPipeline.compile(
                 "context Project inv NoOverlap:\n"
                         + "  self.tasks->intersection(Set{})->isEmpty()",
                 sm, sn);
 
-        List<String> qViol = QInterpreter.violations(sm, p.g, p.unit, p.query);
+        List<String> qViol = QInterpreter.violations(sm, p.graph(), p.core(), p.query());
         // Intersection with empty set is always empty → isEmpty() is true → all pass
         assertEquals(Set.of(), Set.copyOf(qViol),
                 "intersection with Set{} is always empty");
-    }
-
-    // ── Helpers ─────────────────────────────────────────────────────────
-    private record Pipeline(SchemaModel sm, Snapshot sn, GraphModel g,
-                           CoreInvariant unit, QQuery query) {
-    }
-
-    private static Pipeline buildPipeline(String ocl, SchemaModel sm, Snapshot sn) {
-        var fe = FrontendCompiler.compile(ocl, sm);
-        assertTrue(fe.isSuccess(), () -> "frontend: " + fe.diagnostics());
-        OmgAs.OmgDocument doc = fe.value().get(0);
-        var low = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(low.isSuccess(), () -> "lowering: " + low.diagnostics());
-        var gb = GraphBuilder.build(sm, sn);
-        assertTrue(gb.isSuccess(), () -> "graph: " + gb.diagnostics());
-        var q = QCypTranslator.translate(low.value());
-        assertTrue(q.isSuccess(), () -> "translate: " + q.diagnostics());
-        return new Pipeline(sm, sn, gb.value().graph(), low.value(), q.value());
     }
 }

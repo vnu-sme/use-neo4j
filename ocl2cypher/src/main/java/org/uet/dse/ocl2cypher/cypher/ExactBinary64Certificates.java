@@ -1,6 +1,6 @@
 package org.uet.dse.ocl2cypher.cypher;
 
-import static org.uet.dse.ocl2cypher.graph.GraphObservation.isDefinedAttributeValue;
+import static org.uet.dse.ocl2cypher.graph.GraphObservation.definedPayloads;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -11,7 +11,6 @@ import java.util.function.Function;
 import org.uet.dse.ocl2cypher.core.CoreDeclaration;
 import org.uet.dse.ocl2cypher.core.CoreExpr;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.graph.GraphValueCodec;
 import org.uet.dse.ocl2cypher.qcyp.QNode;
 import org.uet.dse.ocl2cypher.runtime.ExactReal;
 import org.uet.dse.ocl2cypher.runtime.OclType;
@@ -156,11 +155,7 @@ final class ExactBinary64Certificates {
     private Optional<Certificate> storedAttribute(QNode.QExpr.ReadAttribute attribute) {
         String attributeKey = attribute.ownerClassKey + "::" + attribute.attributeName;
         Set<ExactReal> values = new LinkedHashSet<>();
-        for (GraphModel.Node node : graph.nodes()) {
-            if (!isDefinedAttributeValue(node, attributeKey)) {
-                continue;
-            }
-            String payload = node.properties().get(GraphValueCodec.PAYLOAD);
+        for (String payload : definedPayloads(graph, attributeKey)) {
             try {
                 ExactReal value = attribute.type.equals(OclType.INTEGER)
                         ? ExactReal.of(new BigInteger(payload))

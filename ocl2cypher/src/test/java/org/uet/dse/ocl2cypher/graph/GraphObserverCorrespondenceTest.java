@@ -1,12 +1,13 @@
 package org.uet.dse.ocl2cypher.graph;
 
+import org.uet.dse.ocl2cypher.source.model.SnapshotObserver;
+
 import java.math.BigInteger;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
-import org.uet.dse.ocl2cypher.runtime.OclEquality;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
 import org.uet.dse.ocl2cypher.source.model.QualifierValue;
@@ -44,7 +45,7 @@ class GraphObserverCorrespondenceTest {
         assertEquals(sourceIds, fixture.artifact().correspondence().keySet());
 
         // G-EXTENT and G-TYPE include subclass instances but preserve direct type.
-        assertEquals(new LinkedHashSet<>(snapshot.objectsOfClass(schema, "Person")),
+        assertEquals(new LinkedHashSet<>(SnapshotObserver.objectsOfClass(snapshot, schema, "Person")),
                 new LinkedHashSet<>(GraphTestObserver.objectsOfClass(
                         graph, schema, "Person")));
         assertEquals("Employee", GraphObservation.directType(graph, "p1"));
@@ -69,38 +70,38 @@ class GraphObserverCorrespondenceTest {
         OclValue.StringValue b = new OclValue.StringValue("B");
 
         // G-NAV1: exact one and no-link are distinguished by cardinality.
-        assertEquals(snapshot.linkTargets(schema, "primaryItem", "p1", false, List.of()),
+        assertEquals(SnapshotObserver.linkTargets(snapshot, schema, "primaryItem", "p1", false, List.of()),
                 GraphTestObserver.linkTargets(graph, schema, "p1", "primaryItem",
                         false, List.of()));
         assertEquals(List.of(), GraphTestObserver.linkTargets(
                 graph, schema, "p2", "primaryItem", false, List.of()));
 
         // G-NAVM: Set support and Bag multiplicity are both preserved.
-        assertEquals(new LinkedHashSet<>(snapshot.linkTargets(
+        assertEquals(new LinkedHashSet<>(SnapshotObserver.linkTargets(snapshot, 
                         schema, "items", "p1", false, List.of())),
                 new LinkedHashSet<>(GraphTestObserver.linkTargets(
                         graph, schema, "p1", "items", false, List.of())));
-        assertEquals(snapshot.linkTargets(schema, "tags", "p1", false, List.of()),
+        assertEquals(SnapshotObserver.linkTargets(snapshot, schema, "tags", "p1", false, List.of()),
                 GraphTestObserver.linkTargets(graph, schema, "p1", "tags",
                         false, List.of()));
         assertEquals(2, GraphTestObserver.linkTargets(
                 graph, schema, "p1", "tags", false, List.of()).size());
 
         // G-QUAL: order, declared codec and pointwise matching agree.
-        assertEquals(snapshot.linkTargets(schema, "byCode", "p1", false, List.of(a)),
+        assertEquals(SnapshotObserver.linkTargets(snapshot, schema, "byCode", "p1", false, List.of(a)),
                 GraphTestObserver.linkTargets(graph, schema, "p1", "byCode",
                         false, List.of(a)));
-        assertEquals(snapshot.linkTargets(schema, "byCode", "p1", false, List.of(b)),
+        assertEquals(SnapshotObserver.linkTargets(snapshot, schema, "byCode", "p1", false, List.of(b)),
                 GraphTestObserver.linkTargets(graph, schema, "p1", "byCode",
                         false, List.of(b)));
         assertEquals(List.of(), GraphTestObserver.linkTargets(graph, schema, "p1",
                 "byCode", false, List.of(new OclValue.StringValue("missing"))));
 
         // G-AC: both participant navigation and link-object identity agree.
-        assertEquals(snapshot.linkTargets(schema, "project", "p1", false, List.of()),
+        assertEquals(SnapshotObserver.linkTargets(snapshot, schema, "project", "p1", false, List.of()),
                 GraphTestObserver.linkTargets(graph, schema, "p1", "project",
                         false, List.of()));
-        assertEquals(snapshot.associationClassObjects(
+        assertEquals(SnapshotObserver.associationClassObjects(snapshot, 
                         schema, "Assignment", "p1", List.of()),
                 GraphTestObserver.associationClassObjects(
                         graph, schema, "p1", "Assignment", List.of()));
@@ -252,6 +253,6 @@ class GraphObserverCorrespondenceTest {
     }
 
     private static void assertOclEquals(OclValue expected, OclValue actual) {
-        assertEquals(OclEquality.BoolKind.TRUE, OclEquality.equal(expected, actual));
+        assertEquals(expected, actual);
     }
 }

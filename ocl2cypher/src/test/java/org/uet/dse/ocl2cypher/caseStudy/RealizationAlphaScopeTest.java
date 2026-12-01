@@ -6,10 +6,9 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 import org.uet.dse.ocl2cypher.api.*;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.cypher.*;
-import org.uet.dse.ocl2cypher.graph.GraphBuilder;
 import org.uet.dse.ocl2cypher.qcyp.*;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Alpha-renaming witnesses, not a universal capture-avoidance proof. No DB writes. */
@@ -47,20 +46,10 @@ class RealizationAlphaScopeTest {
     private static String verify(String source, CarRentalFixture.Executable fixture) {
         var schema = fixture.schema();
         assertEquals(Set.of("branch_bad"), Set.copyOf(CoreOracle.violationsOclEq(source, schema, fixture.snapshot())));
-        var fe = FrontendCompiler.compile(source, schema);
-        assertTrue(fe.isSuccess(), () -> fe.diagnostics().toString());
-        var doc = fe.value().get(0);
-        var core = CoreLowering.lower(schema, doc, doc.constraints.get(0));
-        assertTrue(core.isSuccess(), () -> core.diagnostics().toString());
-        var graph = GraphBuilder.build(schema, fixture.snapshot());
-        assertTrue(graph.isSuccess(), () -> graph.diagnostics().toString());
-        var q = QCypTranslator.translate(core.value());
-        assertTrue(q.isSuccess(), () -> q.diagnostics().toString());
+        var pipeline = TestPipeline.compile(source, schema, fixture.snapshot());
         assertEquals(Set.of("branch_bad"), Set.copyOf(QInterpreter.violations(schema,
-                graph.value().graph(), core.value(), q.value())));
-        var r = Realization.realize(q.value(), graph.value().graph(), CypherAst.Dialect.CYPHER_5);
-        assertTrue(r.isSuccess(), () -> r.diagnostics().toString());
-        String text = Serializer.cypherText(r.value());
+                pipeline.graph(), pipeline.core(), pipeline.query())));
+        String text = pipeline.cypher();
         Neo4jCypherParserGate.assertParses(text);
         return text;
     }

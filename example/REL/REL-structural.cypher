@@ -1,0 +1,13 @@
+CREATE (s:RELSchema {id: 'schema1'}),
+       (r1:Relation {id: 'relation1', relationName: 'Person'}),
+       (r2:Relation {id: 'relation2', relationName: 'Order'}),
+       (r3:Relation {id: 'relation3', relationName: 'Item'}),
+       (a1:RELAttribute {id: 'attribute1', attributeName: 'id', isKey: true}),
+       (a2:RELAttribute {id: 'attribute2', attributeName: 'kd', isKey: false}),
+       (a3:RELAttribute {id: 'attribute3', attributeName: 'code'}),
+       (s)-[:RELATIONS]->(r1),
+       (s)-[:RELATIONS]->(r2),
+       (s)-[:RELATIONS]->(r3),
+       (r1)-[:ATTRS]->(a1),
+       (r1)-[:ATTRS]->(a2),
+       (r3)-[:ATTRS]->(a3)

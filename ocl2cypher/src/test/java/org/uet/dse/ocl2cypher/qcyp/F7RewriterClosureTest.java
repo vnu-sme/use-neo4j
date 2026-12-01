@@ -1,9 +1,5 @@
 package org.uet.dse.ocl2cypher.qcyp;
 
-import org.uet.dse.ocl2cypher.qcyp.QNode;
-
-import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
-
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -18,72 +14,38 @@ import org.uet.dse.ocl2cypher.runtime.OclType;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Closed-hierarchy and query-contract refinement obligations for F-7. */
-class F7NormalizationClosureTest {
+/**
+ * Closed-hierarchy obligations for F-7: the structural rewriter covers every
+ * sealed Q constructor without copying, and structural keys tell every
+ * representative apart (an equal key means an equal tree).
+ */
+class F7RewriterClosureTest {
     private static final SourceSpan S = new SourceSpan(1, 4, 1, 2);
     private static final OclType PERSON = OclType.clazz("Person");
     private static final OclType SET_INT = OclType.set(OclType.INTEGER);
 
     @Test
-    void normalizationDispatchCoversEverySealedExpressionAndPlanClass() {
+    void rewriterAndKeysCoverEverySealedExpressionAndPlanClass() {
         List<QNode.QExpr> expressions = expressionRepresentatives();
         List<QNode.QPlan> plans = planRepresentatives();
 
         assertEquals(permitted(QNode.QExpr.class), runtimeClasses(expressions));
         assertEquals(permitted(QNode.QPlan.class), runtimeClasses(plans));
 
+        Set<String> keys = new java.util.HashSet<>();
         for (QNode.QExpr expression : expressions) {
             assertSame(expression, new QRewriter().expression(expression),
                     "identity traversal must preserve every expression constructor");
-            QNode.QExpr normalized = assertDoesNotThrow(
-                    () -> NormQ.normalizeExpr(expression), expression.getClass().getSimpleName());
-            assertEquals(expression.type, normalized.type);
-            assertEquals(expression.span, normalized.span);
-            assertEquals(NormQ.structuralKey(normalized),
-                    NormQ.structuralKey(NormQ.normalizeExpr(normalized)));
-            assertSame(normalized, NormQ.normalizeExpr(normalized),
-                    "a canonical expression must not be copied");
-            assertCanonical(normalized);
+            assertEquals(QKeys.structuralKey(expression), QKeys.structuralKey(expression));
+            assertTrue(keys.add(QKeys.structuralKey(expression)),
+                    () -> "duplicate key for " + expression.getClass().getSimpleName());
         }
         for (QNode.QPlan plan : plans) {
             assertSame(plan, new QRewriter().plan(plan),
                     "identity traversal must preserve every plan constructor");
-            QNode.QPlan normalized = assertDoesNotThrow(
-                    () -> normalizePlan(plan), plan.getClass().getSimpleName());
-            assertEquals(plan.type, normalized.type);
-            assertEquals(plan.span, normalized.span);
-            assertEquals(NormQ.structuralKey(normalized),
-                    NormQ.structuralKey(normalizePlan(normalized)));
-            assertSame(normalized, normalizePlan(normalized),
-                    "a canonical plan must not be copied");
-            assertCanonical(normalized);
+            assertTrue(keys.add(QKeys.structuralKey(plan)),
+                    () -> "duplicate key for " + plan.getClass().getSimpleName());
         }
-    }
-
-    @Test
-    void queryNormalizationChangesOnlyTheUniqueBody() {
-        QNode.QExpr set = setLiteral();
-        QNode.QExpr alias = new QNode.QExpr.CountFamily(S, QNode.QKind.SIZE,
-                set, null, OclType.INTEGER);
-        QQuery expressionQuery = ExpressionChecks.invariant(alias, null, null);
-
-        QQuery expressionNormalized = NormQ.normalize(expressionQuery);
-        assertTrue(expressionNormalized.expressionBody() instanceof QNode.QExpr.Unary);
-        assertRootContractPreserved(expressionQuery, expressionNormalized);
-        assertEquals(NormQ.structuralKey(expressionNormalized.expressionBody()),
-                NormQ.structuralKey(NormQ.normalize(expressionNormalized).expressionBody()));
-        assertSame(expressionNormalized, NormQ.normalize(expressionNormalized),
-                "a canonical query must not be copied");
-
-        QNode.QPlan plan = new QNode.QPlan.FromCollection(S, set);
-        QQuery planQuery = ExpressionChecks.invariant(new QNode.QExpr.Materialize(plan.span, plan), null, null);
-        QQuery planNormalized = NormQ.normalize(planQuery);
-        assertNotNull(ExpressionChecks.expression(planNormalized));
-        assertRootContractPreserved(planQuery, planNormalized);
-        assertEquals(NormQ.structuralKey(ExpressionChecks.expression(planNormalized)),
-                NormQ.structuralKey(ExpressionChecks.expression(NormQ.normalize(planNormalized))));
-        assertSame(planNormalized, NormQ.normalize(planNormalized),
-                "a canonical query must not be copied");
     }
 
     private static List<QNode.QExpr> expressionRepresentatives() {
@@ -122,12 +84,6 @@ class F7NormalizationClosureTest {
         nodes.add(new QNode.QExpr.Exists3(S, source, iterator, truth));
         nodes.add(new QNode.QExpr.ForAll3(S, source, iterator, truth));
         nodes.add(set);
-        nodes.add(new QNode.QExpr.IncludesFamily(S, QNode.QKind.INCLUDES, set, one,
-                OclType.BOOLEAN));
-        nodes.add(new QNode.QExpr.CountFamily(S, QNode.QKind.SIZE, set, null,
-                OclType.INTEGER));
-        nodes.add(new QNode.QExpr.SetAlgebra(S, CoreExpr.BinaryOp.SET_UNION, set, set,
-                SET_INT));
         nodes.add(new QNode.QExpr.Materialize(S, source));
         return List.copyOf(nodes);
     }
@@ -153,11 +109,6 @@ class F7NormalizationClosureTest {
                 new QNode.QPlan.PlanLet(S, binder, integer(1), source));
     }
 
-    private static QNode.QPlan normalizePlan(QNode.QPlan plan) {
-        return ((QNode.QExpr.Materialize) NormQ.normalizeExpr(
-                new QNode.QExpr.Materialize(plan.span, plan))).plan;
-    }
-
     private static QNode.QExpr setLiteral() {
         return new QNode.QExpr.CollectionLiteral(S, CoreExpr.CollectionKind.SET,
                 List.of(integer(1), integer(2)), SET_INT);
@@ -177,18 +128,5 @@ class F7NormalizationClosureTest {
 
     private static Set<Class<?>> runtimeClasses(List<?> values) {
         return values.stream().map(Object::getClass).collect(Collectors.toSet());
-    }
-
-    private static void assertRootContractPreserved(QQuery before, QQuery after) {
-        assertEquals(before.contextClassKey(), after.contextClassKey());
-        assertSame(before.selfVariable(), after.selfVariable());
-    }
-
-    private static void assertCanonical(Object node) {
-        if (node instanceof QNode.QExpr expression) {
-            assertFalse(expression instanceof QNode.QExpr.IncludesFamily);
-            assertFalse(expression instanceof QNode.QExpr.CountFamily);
-            assertFalse(expression instanceof QNode.QExpr.SetAlgebra);
-        }
     }
 }

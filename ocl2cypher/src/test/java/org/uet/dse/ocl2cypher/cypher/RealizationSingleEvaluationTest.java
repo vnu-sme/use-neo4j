@@ -48,17 +48,18 @@ class RealizationSingleEvaluationTest {
     void collectionObserversSerializeEveryOperandOnce() {
         GraphModel graph = graph();
 
-        QNode.QExpr membership = new QNode.QExpr.IncludesFamily(S, QNode.QKind.INCLUDES,
+        QNode.QExpr membership = new QNode.QExpr.Binary(S,
+                CoreExpr.BinaryOp.COLLECTION_INCLUDES,
                 complexSet("membership-source"), complexString("membership-element"),
                 OclType.BOOLEAN);
         assertMarkersOnce(valueArtifact(membership, graph),
                 "membership-source", "membership-element");
 
-        QNode.QExpr size = new QNode.QExpr.CountFamily(S, QNode.QKind.SIZE,
-                complexSet("count-source"), null, OclType.INTEGER);
+        QNode.QExpr size = new QNode.QExpr.Unary(S, CoreExpr.UnaryOp.COLLECTION_SIZE,
+                complexSet("count-source"), OclType.INTEGER);
         assertMarkerOnce(valueArtifact(size, graph), "count-source");
 
-        QNode.QExpr union = new QNode.QExpr.SetAlgebra(S, CoreExpr.BinaryOp.SET_UNION,
+        QNode.QExpr union = new QNode.QExpr.Binary(S, CoreExpr.BinaryOp.SET_UNION,
                 complexSet("set-left"), complexSet("set-right"),
                 OclType.set(OclType.STRING));
         assertMarkersOnce(valueArtifact(union, graph), "set-left", "set-right");

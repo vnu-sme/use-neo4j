@@ -170,35 +170,6 @@ public final class QInterpreter {
                     ? new OclValue.SetValue(cl.type, els)
                     : new OclValue.BagValue(cl.type, els);
         }
-        if (e instanceof QNode.QExpr.IncludesFamily inc) {
-            OclValue s = evalExpr(sm, g, env, inc.source);
-            OclValue el = evalExpr(sm, g, env, inc.element);
-            return switch (inc.includesKind) {
-                case INCLUDES -> OclOps.includes(s, el);
-                case EXCLUDES -> OclOps.excludes(s, el);
-                case INCLUDES_ALL -> OclOps.includesAll(s, el);
-                case EXCLUDES_ALL -> OclOps.excludesAll(s, el);
-                default -> throw new IllegalStateException("includes family " + inc.includesKind);
-            };
-        }
-        if (e instanceof QNode.QExpr.CountFamily cf) {
-            OclValue s = evalExpr(sm, g, env, cf.source);
-            return switch (cf.countKind) {
-                case SIZE -> OclOps.size(s);
-                case IS_EMPTY -> OclOps.isEmpty(s);
-                case NOT_EMPTY -> OclOps.notEmpty(s);
-                case SUM -> OclOps.sum(s, cf.type);
-                case COUNT -> OclOps.count(s, evalExpr(sm, g, env, cf.element));
-                default -> throw new IllegalStateException("count family " + cf.countKind);
-            };
-        }
-        if (e instanceof QNode.QExpr.SetAlgebra sa) {
-            OclValue l = evalExpr(sm, g, env, sa.left);
-            OclValue r = evalExpr(sm, g, env, sa.right);
-            return sa.operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.SET_UNION
-                    ? OclOps.setUnion(l, r, sa.type)
-                    : OclOps.setIntersection(l, r, sa.type);
-        }
         if (e instanceof QNode.QExpr.Materialize mat) {
             List<OclValue> occ = evalPlan(sm, g, env, mat.plan);
             if (occ == null) {
@@ -297,8 +268,7 @@ public final class QInterpreter {
             outer:
             for (OclValue incoming : occ) {
                 for (OclValue ex : distinct) {
-                    if (org.uet.dse.ocl2cypher.runtime.OclEquality.equal(incoming, ex)
-                            == org.uet.dse.ocl2cypher.runtime.OclEquality.BoolKind.TRUE) {
+                    if (incoming.equals(ex)) {
                         continue outer;
                     }
                 }

@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.input;
 
+import org.uet.dse.ocl2cypher.source.model.SnapshotObserver;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -44,7 +46,7 @@ class UseSoilInputTest {
                 ((OclValue.StringValue) input.snapshot()
                         .attributeSlot("catalog1", "name").orElseThrow()).value());
         assertEquals(java.util.List.of("item1"),
-                input.snapshot().linkTargets(input.schema(), "items", "catalog1"));
+                SnapshotObserver.linkTargets(input.snapshot(), input.schema(), "items", "catalog1"));
 
         for (SourceInvariant invariant : input.invariants()) {
             var compiled = FrontendCompiler.compile(invariant.oclText(), input.schema());
@@ -163,8 +165,8 @@ class UseSoilInputTest {
         assertEquals(2, loaded.value().snapshot().objects().size());
         assertEquals("Book", ((OclValue.StringValue) loaded.value().snapshot()
                 .attributeSlot("item1", "name").orElseThrow()).value());
-        assertEquals(java.util.List.of("item1"), loaded.value().snapshot()
-                .linkTargets(loaded.value().schema(), "items", "catalog1"));
+        assertEquals(java.util.List.of("item1"), SnapshotObserver.linkTargets(
+                loaded.value().snapshot(), loaded.value().schema(), "items", "catalog1"));
     }
 
     @Test
@@ -177,8 +179,8 @@ class UseSoilInputTest {
         assertEquals(2, loaded.value().snapshot().objects().size());
         assertEquals("Book!", ((OclValue.StringValue) loaded.value().snapshot()
                 .attributeSlot("item1", "name").orElseThrow()).value());
-        assertEquals(java.util.List.of("item1"), loaded.value().snapshot()
-                .linkTargets(loaded.value().schema(), "items", "catalog1"));
+        assertEquals(java.util.List.of("item1"), SnapshotObserver.linkTargets(
+                loaded.value().snapshot(), loaded.value().schema(), "items", "catalog1"));
     }
 
     @Test

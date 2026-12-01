@@ -4,7 +4,7 @@ import java.nio.file.Path;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
 
-/** One-call integration of the USE/SOIL input boundary with OCL-to-Cypher. */
+/** Test helper: one-call integration of the USE/SOIL input boundary with OCL-to-Cypher. */
 public final class UseSoilCompiler {
     private UseSoilCompiler() {
     }
@@ -22,7 +22,6 @@ public final class UseSoilCompiler {
         if (loaded.isFailure()) {
             return Result.failure(loaded.diagnostics());
         }
-        return ModelInputCompiler.compile(loaded.value(), invariantName, dialect,
-                loaded.value().preparedGraph());
+        return ModelInputCompiler.compile(loaded.value(), invariantName, dialect);
     }
 }

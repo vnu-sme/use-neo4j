@@ -21,18 +21,9 @@ public final class CoreValidator {
     public record Error(String path, String message) {
     }
 
-    public static List<Error> validate(ExpressionChecks.CoreExpression expression) {
-        return validate(null, expression);
-    }
-
     public static List<Error> validate(SchemaModel schema,
                                        ExpressionChecks.CoreExpression expression) {
         return validate(schema, ExpressionChecks.invariant(expression, schema));
-    }
-
-    /** Validate every condition that does not require access to the source schema. */
-    public static List<Error> validate(CoreInvariant unit) {
-        return validate(null, unit);
     }
 
     /** Validate Core well-formedness, including UML resolution against {@code schema}. */

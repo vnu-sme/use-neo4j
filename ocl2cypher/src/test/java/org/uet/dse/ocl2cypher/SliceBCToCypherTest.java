@@ -1,23 +1,20 @@
 package org.uet.dse.ocl2cypher;
 
 import org.junit.jupiter.api.Test;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Realization;
 import org.uet.dse.ocl2cypher.cypher.Serializer;
-import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
 import org.uet.dse.ocl2cypher.api.CoreOracle;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
-import org.uet.dse.ocl2cypher.source.omg.OmgAs;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 import org.uet.dse.ocl2cypher.source.model.Snapshot;
 import org.uet.dse.ocl2cypher.source.model.UmlAssociation;
 import org.uet.dse.ocl2cypher.source.model.UmlAttribute;
 import org.uet.dse.ocl2cypher.source.model.UmlClass;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -39,19 +36,11 @@ class SliceBCToCypherTest {
     }
 
     private Result<CypherAst.GeneratedArtifact> realizeResult(String ocl, SchemaModel sm, Snapshot sn) {
-        var fe = org.uet.dse.ocl2cypher.api.FrontendCompiler.compile(ocl, sm);
-        assertTrue(fe.isSuccess(), () -> "frontend: " + fe.diagnostics());
-        OmgAs.OmgDocument doc = fe.value().get(0);
-        var low = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(low.isSuccess(), () -> "lowering: " + low.diagnostics());
-        var g = GraphBuilder.build(sm, sn);
-        assertTrue(g.isSuccess(), () -> "graph: " + g.diagnostics());
-        var q = QCypTranslator.translate(low.value());
-        assertTrue(q.isSuccess(), () -> "translate: " + q.diagnostics());
+        var p = TestPipeline.compile(ocl, sm, sn);
         assertEquals(new java.util.TreeSet<>(CoreOracle.violationsOclEq(ocl, sm, sn)),
-                new java.util.TreeSet<>(QInterpreter.violations(sm, g.value().graph(), low.value(), q.value())),
+                new java.util.TreeSet<>(QInterpreter.violations(sm, p.graph(), p.core(), p.query())),
                 "Core/Q semantics must agree even when R rejects: " + ocl);
-        return Realization.realize(q.value(), g.value().graph(), CypherAst.Dialect.CYPHER_5);
+        return Realization.realize(p.query(), p.graph(), CypherAst.Dialect.CYPHER_5);
     }
 
     @Test

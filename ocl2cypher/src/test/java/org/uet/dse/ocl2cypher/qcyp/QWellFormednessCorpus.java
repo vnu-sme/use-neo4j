@@ -61,11 +61,11 @@ public final class QWellFormednessCorpus {
 
         int direct = 0;
         QNode.QExpr set = set(integer(1), integer(2));
-        direct += requireValid(value(new QNode.QExpr.IncludesFamily(S, QNode.QKind.INCLUDES,
-                set, integer(1), OclType.BOOLEAN)));
-        direct += requireValid(value(new QNode.QExpr.CountFamily(S, QNode.QKind.SIZE,
-                set, null, OclType.INTEGER)));
-        direct += requireValid(value(new QNode.QExpr.SetAlgebra(S,
+        direct += requireValid(value(new QNode.QExpr.Binary(S,
+                CoreExpr.BinaryOp.COLLECTION_INCLUDES, set, integer(1), OclType.BOOLEAN)));
+        direct += requireValid(value(new QNode.QExpr.Unary(S,
+                CoreExpr.UnaryOp.COLLECTION_SIZE, set, OclType.INTEGER)));
+        direct += requireValid(value(new QNode.QExpr.Binary(S,
                 CoreExpr.BinaryOp.SET_UNION, set, set, OclType.set(OclType.INTEGER))));
         direct += requireValid(valuePlan(new QNode.QPlan.Distinct(S,
                 new QNode.QPlan.FromCollection(S, set))));
@@ -94,12 +94,12 @@ public final class QWellFormednessCorpus {
                 CoreExpr.BinaryOp.NUMERIC_ADD, integer(1), real("1.0"), OclType.INTEGER)));
         rejected += requireMalformed(value(new QNode.QExpr.CollectionLiteral(S,
                 CoreExpr.CollectionKind.SET, List.of(integer(1)), OclType.bag(OclType.INTEGER))));
-        rejected += requireMalformed(value(new QNode.QExpr.IncludesFamily(S, QNode.QKind.CONSTANT,
-                set, integer(1), OclType.BOOLEAN)));
-        rejected += requireMalformed(value(new QNode.QExpr.CountFamily(S, QNode.QKind.COUNT,
-                set, null, OclType.INTEGER)));
-        rejected += requireMalformed(value(new QNode.QExpr.SetAlgebra(S,
-                CoreExpr.BinaryOp.NUMERIC_ADD, set, set, OclType.set(OclType.INTEGER))));
+        rejected += requireMalformed(value(new QNode.QExpr.Binary(S,
+                CoreExpr.BinaryOp.COLLECTION_INCLUDES, set, set, OclType.BOOLEAN)));
+        rejected += requireMalformed(value(new QNode.QExpr.Unary(S,
+                CoreExpr.UnaryOp.COLLECTION_SIZE, set, OclType.BOOLEAN)));
+        rejected += requireMalformed(value(new QNode.QExpr.Binary(S,
+                CoreExpr.BinaryOp.SET_UNION, set, set, OclType.INTEGER)));
         rejected += requireMalformed(valuePlan(new QNode.QPlan.FromCollection(S, integer(1))));
 
         QNode.QPlan source = new QNode.QPlan.FromCollection(S, set);

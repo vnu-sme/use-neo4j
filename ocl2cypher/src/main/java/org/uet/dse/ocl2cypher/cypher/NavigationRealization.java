@@ -24,61 +24,83 @@ final class NavigationRealization {
     }
 
     CypherExpr realizeNavigateOne(QNode.QExpr.NavigateOne nav, Ctx ctx) {
-        if (nav.associationClass) {
-            return realizeAssociationClassOne(nav, ctx);
-        }
-        if (nav.viaAssociationClass) {
-            return realizeParticipantThroughAssociationClassOne(nav, ctx);
-        }
+        boolean ordinary = !nav.associationClass && !nav.viaAssociationClass;
+        NavigationPattern pattern = patternFor(nav.associationClass, nav.viaAssociationClass,
+                ctx.nodeAlias(nav.source), nav.associationKey, nav.reverse);
         CypherExpr src = owner.realizeExpr(nav.source, ctx);
-        Optional<String> boundSourceAlias = ctx.nodeAlias(nav.source);
-        return owner.bindOnce("navigationSource", src, sourceValue ->
+        // An ordinary to-one navigation allocates its role parameter inside the bound
+        // scope, the other kinds before it; the order fixes the generated names.
+        String outerRole = ordinary ? null : roleParameter(nav.roleName);
+        return owner.bindOnce(ordinary ? "navigationSource" : "associationSource", src, source ->
                 bindQualifiersOnce(nav.qualifiers, ctx, qualifierValues -> {
-        String roleParam = owner.fresh("__oclRole");
-        owner.addParam(roleParam, "Physical:Role", QueryParameter.Origin.GENERATED, nav.roleName);
-        String o = owner.fresh("o");
-        String t = owner.fresh("t");
-        NodePattern sourceNode = boundSourceAlias
-                .map(alias -> new NodePattern(alias, List.of(), List.of()))
-                .orElseGet(() -> new NodePattern(o, List.of("Object"),
-                        owner.withModel(new PropertyMapEntry("use_id", payload(sourceValue)))));
-        Pattern navP = new Pattern(List.of(new PathPattern(
-                List.of(sourceNode, new NodePattern(t, List.of("Object"), owner.modelProperty())),
-                List.of(new RelPattern(owner.fresh("rel"), binaryLinkType(nav.associationKey),
-                        nav.reverse ? RelDirection.INCOMING : RelDirection.OUTGOING,
-                        navigationProperties(roleParam, nav.associationKey, nav.reverse,
-                                qualifierValues))))));
-        CypherQuery sub = new CypherQuery(List.of(
-                new MatchClause(navP, null),
-                new ReturnClause(false, List.of(new ProjectionItem(
-                        new PropertyAccess(new VariableExpr(t), "use_id"), null)))),
-                true);
-        return singleTarget("navigationMatches", sub, nav.type,
-                or(isBottom(sourceValue), qualifierBottom(qualifierValues)));
-        }));
+                    String roleParam = ordinary ? roleParameter(nav.roleName) : outerRole;
+                    NavigationMatch match = pattern.build(source, roleParam, qualifierValues);
+                    CypherQuery sub = new CypherQuery(List.of(
+                            new MatchClause(match.pattern(), null),
+                            new ReturnClause(false, List.of(new ProjectionItem(
+                                    new PropertyAccess(new VariableExpr(match.target()), "use_id"),
+                                    null)))),
+                            true);
+                    return singleTarget(ordinary ? "navigationMatches" : "associationMatches",
+                            sub, nav.type, or(isBottom(source), qualifierBottom(qualifierValues)));
+                }));
     }
 
-    private CypherExpr realizeAssociationClassOne(QNode.QExpr.NavigateOne nav, Ctx ctx) {
-        CypherExpr src = owner.realizeExpr(nav.source, ctx);
-        String roleParam = owner.fresh("__oclRole");
-        owner.addParam(roleParam, "Physical:Role", QueryParameter.Origin.GENERATED, nav.roleName);
-        return owner.bindOnce("associationSource", src, source ->
-                bindQualifiersOnce(nav.qualifiers, ctx, qualifierValues -> {
-        String participant = owner.fresh("participant");
-        String occurrence = owner.fresh("associationClass");
-        Pattern pattern = associationClassObjectPath(participant, occurrence, source,
-                roleParam, nav.associationKey, nav.reverse, qualifierValues);
-        CypherQuery sub = new CypherQuery(List.of(
-                new MatchClause(pattern, null),
-                new ReturnClause(false, List.of(new ProjectionItem(
-                        new PropertyAccess(new VariableExpr(occurrence), "use_id"), null)))),
-                true);
-        return singleTarget("associationMatches", sub, nav.type,
-                or(isBottom(source), qualifierBottom(qualifierValues)));
-        }));
+    /** A navigation's MATCH pattern and the alias of the node it reaches. */
+    record NavigationMatch(Pattern pattern, String target) {
     }
 
-    Pattern associationClassObjectPath(String participant, String occurrence,
+    @FunctionalInterface
+    interface NavigationPattern {
+        NavigationMatch build(CypherExpr source, String roleParam, List<CypherExpr> qualifierValues);
+    }
+
+    /** The pattern of one navigation kind; to-one and to-many navigation share it. */
+    NavigationPattern patternFor(boolean associationClass, boolean viaAssociationClass,
+                                 Optional<String> boundSourceAlias, String associationKey,
+                                 boolean reverse) {
+        if (associationClass) {
+            return (source, roleParam, qualifiers) -> {
+                String participant = owner.fresh("participant");
+                String occurrence = owner.fresh("associationClass");
+                return new NavigationMatch(associationClassObjectPath(participant, occurrence,
+                        source, roleParam, associationKey, reverse, qualifiers), occurrence);
+            };
+        }
+        if (viaAssociationClass) {
+            return (source, roleParam, qualifiers) -> {
+                String participant = owner.fresh("participant");
+                String occurrence = owner.fresh("associationClass");
+                String target = owner.fresh("target");
+                return new NavigationMatch(associationClassParticipantPath(participant, occurrence,
+                        target, source, roleParam, associationKey, reverse, qualifiers), target);
+            };
+        }
+        return (source, roleParam, qualifiers) -> {
+            String o = owner.fresh("o");
+            String t = owner.fresh("t");
+            NodePattern sourceNode = boundSourceAlias
+                    .map(alias -> new NodePattern(alias, List.of(), List.of()))
+                    .orElseGet(() -> new NodePattern(o, List.of("Object"),
+                            owner.withModel(new PropertyMapEntry("use_id", payload(source)))));
+            Pattern pattern = new Pattern(List.of(new PathPattern(
+                    List.of(sourceNode, new NodePattern(t, List.of("Object"), owner.modelProperty())),
+                    List.of(new RelPattern(owner.fresh("rel"), binaryLinkType(associationKey),
+                            reverse ? RelDirection.INCOMING : RelDirection.OUTGOING,
+                            navigationProperties(roleParam, associationKey, reverse,
+                                    qualifiers))))));
+            return new NavigationMatch(pattern, t);
+        };
+    }
+
+    /** Generated parameter carrying the navigated role name. */
+    String roleParameter(String roleName) {
+        String roleParam = owner.fresh("__oclRole");
+        owner.addParam(roleParam, "Physical:Role", QueryParameter.Origin.GENERATED, roleName);
+        return roleParam;
+    }
+
+    private Pattern associationClassObjectPath(String participant, String occurrence,
                                       CypherExpr source, String roleParam,
                                       String associationKey, boolean receiverIsTarget,
                                       List<CypherExpr> qualifiers) {
@@ -98,27 +120,6 @@ final class NavigationRealization {
                                 roleParam, receiverIsTarget, qualifiers))))));
     }
 
-    private CypherExpr realizeParticipantThroughAssociationClassOne(
-            QNode.QExpr.NavigateOne nav, Ctx ctx) {
-        CypherExpr src = owner.realizeExpr(nav.source, ctx);
-        String roleParam = owner.fresh("__oclRole");
-        owner.addParam(roleParam, "Physical:Role", QueryParameter.Origin.GENERATED, nav.roleName);
-        return owner.bindOnce("associationSource", src, sourceValue ->
-                bindQualifiersOnce(nav.qualifiers, ctx, qualifierValues -> {
-        String source = owner.fresh("participant");
-        String occurrence = owner.fresh("associationClass");
-        String target = owner.fresh("target");
-        Pattern pattern = associationClassParticipantPath(source, occurrence, target,
-                sourceValue, roleParam, nav.associationKey, nav.reverse, qualifierValues);
-        CypherQuery sub = new CypherQuery(List.of(
-                new MatchClause(pattern, null),
-                new ReturnClause(false, List.of(new ProjectionItem(
-                        new PropertyAccess(new VariableExpr(target), "use_id"), null)))), true);
-        return singleTarget("associationMatches", sub, nav.type,
-                or(isBottom(sourceValue), qualifierBottom(qualifierValues)));
-        }));
-    }
-
     private CypherExpr singleTarget(String aliasBase, CypherQuery query,
                                     OclType type, CypherExpr sourceBottom) {
         return owner.bindOnce(aliasBase, new CollectSubquery(query), matches -> {
@@ -134,7 +135,7 @@ final class NavigationRealization {
         });
     }
 
-    Pattern associationClassParticipantPath(String source, String occurrence,
+    private Pattern associationClassParticipantPath(String source, String occurrence,
                                                     String target, CypherExpr src,
                                                     String roleParam, String associationKey,
                                                     boolean reverse,
@@ -178,7 +179,8 @@ final class NavigationRealization {
         }
         for (int i = 0; i < qualifiers.size(); i++) {
             CypherExpr qualifier = qualifiers.get(i);
-            properties.add(new PropertyMapEntry(qualifierPrefix(reverse) + i,
+            properties.add(new PropertyMapEntry(
+                    Uml2GraphEncodingContract.Property.qualifierPrefix(reverse) + i,
                     new FunctionCall("toString", false, List.of(payload(qualifier)))));
         }
         return properties;
@@ -194,9 +196,6 @@ final class NavigationRealization {
                 roleParam, reverse, qualifiers);
     }
 
-    private static String qualifierPrefix(boolean reverse) {
-        return reverse ? "sourceQualifier::" : "targetQualifier::";
-    }
 
     String binaryLinkType(String associationKey) {
         Optional<String> instanceType = graph.relationships().stream()

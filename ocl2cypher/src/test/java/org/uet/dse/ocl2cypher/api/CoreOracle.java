@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.api;
 
+import org.uet.dse.ocl2cypher.source.model.SnapshotObserver;
+
 import java.util.List;
 import org.uet.dse.ocl2cypher.core.CoreInterpreter;
 import org.uet.dse.ocl2cypher.core.CoreInvariant;
@@ -66,7 +68,7 @@ public final class CoreOracle {
         var units = compileSingleInvariant(ocl, sm);
         CoreInvariant unit = units.get(0);
         java.util.List<String> violations = new java.util.ArrayList<>();
-        for (String sid : sn.objectsOfClass(sm, unit.contextClassKey())) {
+        for (String sid : SnapshotObserver.objectsOfClass(sn, sm, unit.contextClassKey())) {
             if (violates(ocl, sm, sn, sid)) {
                 violations.add(sid);
             }

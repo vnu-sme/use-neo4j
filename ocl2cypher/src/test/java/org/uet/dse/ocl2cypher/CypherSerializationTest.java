@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.support.TestPipeline;
+
 import org.uet.dse.ocl2cypher.qcyp.QNode;
 
 import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
@@ -14,7 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.core.CoreDeclaration;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.cypher.CypherArtifacts;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.CypherAstWellFormednessValidator;
@@ -22,15 +23,12 @@ import org.uet.dse.ocl2cypher.cypher.Realization;
 import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
-import org.uet.dse.ocl2cypher.qcyp.QQuery;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 import org.uet.dse.ocl2cypher.source.model.Snapshot;
 import org.uet.dse.ocl2cypher.source.model.UmlAttribute;
 import org.uet.dse.ocl2cypher.source.model.UmlClass;
-import org.uet.dse.ocl2cypher.source.omg.OmgAs;
 
 /**
  * Slice A end-to-end to Cypher text: {@code E_SM → N_SM → T_G → R → S}.
@@ -64,18 +62,7 @@ class CypherSerializationTest {
 
     private static CypherAst.GeneratedArtifact compileWithSchema(String ocl, SchemaModel sm,
             Snapshot sn) {
-        var fe = org.uet.dse.ocl2cypher.api.FrontendCompiler.compile(ocl, sm);
-        assertTrue(fe.isSuccess(), () -> "frontend: " + fe.diagnostics());
-        OmgAs.OmgDocument doc = fe.value().get(0);
-        var low = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(low.isSuccess(), () -> "lowering: " + low.diagnostics());
-        var g = GraphBuilder.build(sm, sn);
-        assertTrue(g.isSuccess(), () -> "graph: " + g.diagnostics());
-        var q = QCypTranslator.translate(low.value());
-        assertTrue(q.isSuccess(), () -> "translate: " + q.diagnostics());
-        var r = Realization.realize(q.value(), g.value().graph(), CypherAst.Dialect.CYPHER_5);
-        assertTrue(r.isSuccess(), () -> "realize: " + r.diagnostics());
-        return r.value();
+        return TestPipeline.compile(ocl, sm, sn).artifact();
     }
 
     @Test

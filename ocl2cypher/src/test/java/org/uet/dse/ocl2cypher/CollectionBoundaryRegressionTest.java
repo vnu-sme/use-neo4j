@@ -22,7 +22,6 @@ import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
 import org.uet.dse.ocl2cypher.qcyp.QNode;
 import org.uet.dse.ocl2cypher.qcyp.QQuery;
@@ -33,6 +32,7 @@ import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 import org.uet.dse.ocl2cypher.source.model.Snapshot;
 import org.uet.dse.ocl2cypher.source.model.UmlAssociation;
 import org.uet.dse.ocl2cypher.source.model.UmlClass;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
 
 /** Semantic boundary checks grouped by responsibility. */
 class CollectionBoundaryRegressionTest {
@@ -199,19 +199,9 @@ class CollectionBoundaryRegressionTest {
                         "Employee", "employees", 0, -1,
                         List.of(), false, true))
                 .build();
-        var parsed = FrontendCompiler.compile(
-                "context Company inv HasAges: self.employees->collect(e | e.age)->size() > 0", sm);
-        assertTrue(parsed.isSuccess(), () -> parsed.diagnostics().toString());
-        var doc = parsed.value().get(0);
-        var lowered = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(lowered.isSuccess(), () -> lowered.diagnostics().toString());
-        var translated = QCypTranslator.translate(lowered.value());
-        assertTrue(translated.isSuccess(), () -> translated.diagnostics().toString());
-        var graph = GraphBuilder.build(sm, Snapshot.builder().object("c", "Company").build());
-        assertTrue(graph.isSuccess(), () -> graph.diagnostics().toString());
-        var realized = Realization.realize(translated.value(), graph.value().graph(),
-                CypherAst.Dialect.CYPHER_5);
-        assertTrue(realized.isSuccess(), () -> realized.diagnostics().toString());
+        TestPipeline.compile(
+                "context Company inv HasAges: self.employees->collect(e | e.age)->size() > 0",
+                sm, Snapshot.builder().object("c", "Company").build()).artifact();
         String text = realizeViolationText("context Company inv Collected: self.employees->collect(e | true)->notEmpty()",
                 sm, Snapshot.builder().object("c", "Company").build());
         assertTrue(text.contains("__oclItems"), text);
@@ -351,19 +341,19 @@ class CollectionBoundaryRegressionTest {
     }
 
     @Test
-    void directLegacyCollectionConstructorsHaveRealizationRules() {
+    void directCollectionOperatorsHaveRealizationRules() {
         SourceSpan span = SourceSpan.UNKNOWN;
         CoreDeclaration self = new CoreDeclaration(1, "self", CoreDeclaration.Kind.SELF,
                 OclType.clazz("Person"));
         QNode.QExpr one = new QNode.QExpr.Constant(span, OclType.INTEGER, BigInteger.ONE);
         QNode.QExpr set = new QNode.QExpr.CollectionLiteral(span,
                 CoreExpr.CollectionKind.SET, List.of(one), OclType.set(OclType.INTEGER));
-        QNode.QExpr all = new QNode.QExpr.IncludesFamily(span, QNode.QKind.INCLUDES_ALL,
+        QNode.QExpr all = new QNode.QExpr.Binary(span, CoreExpr.BinaryOp.COLLECTION_INCLUDES_ALL,
                 set, set, OclType.BOOLEAN);
-        QNode.QExpr union = new QNode.QExpr.SetAlgebra(span,
+        QNode.QExpr union = new QNode.QExpr.Binary(span,
                 CoreExpr.BinaryOp.SET_UNION, set, set, OclType.set(OclType.INTEGER));
-        QNode.QExpr sum = new QNode.QExpr.CountFamily(span, QNode.QKind.SUM, set,
-                null, OclType.INTEGER);
+        QNode.QExpr sum = new QNode.QExpr.Unary(span, CoreExpr.UnaryOp.COLLECTION_SUM, set,
+                OclType.INTEGER);
         GraphModel graph = GraphBuilder.build(
                 SchemaModel.builder("m").clazz(UmlClass.of("Person")).build(),
                 Snapshot.builder().object("p", "Person").build()).value().graph();

@@ -76,26 +76,6 @@ public class QRewriter {
                     : new QNode.QExpr.CollectionLiteral(x.span, x.collectionKind,
                             elements, x.type);
         }
-        if (e instanceof QNode.QExpr.IncludesFamily x) {
-            QNode.QExpr source = expression(x.source);
-            QNode.QExpr element = expression(x.element);
-            return source == x.source && element == x.element ? e
-                    : new QNode.QExpr.IncludesFamily(x.span, x.includesKind,
-                            source, element, x.type);
-        }
-        if (e instanceof QNode.QExpr.CountFamily x) {
-            QNode.QExpr source = expression(x.source);
-            QNode.QExpr element = x.element == null ? null : expression(x.element);
-            return source == x.source && element == x.element ? e
-                    : new QNode.QExpr.CountFamily(x.span, x.countKind,
-                            source, element, x.type);
-        }
-        if (e instanceof QNode.QExpr.SetAlgebra x) {
-            QNode.QExpr left = expression(x.left);
-            QNode.QExpr right = expression(x.right);
-            return left == x.left && right == x.right ? e
-                    : new QNode.QExpr.SetAlgebra(x.span, x.operator, left, right, x.type);
-        }
         if (e instanceof QNode.QExpr.Materialize x) {
             QNode.QPlan p = plan(x.plan);
             return p == x.plan ? e : new QNode.QExpr.Materialize(x.span, p);

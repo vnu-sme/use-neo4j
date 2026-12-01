@@ -1,37 +1,30 @@
 package org.uet.dse.ocl2cypher.caseStudy;
 
+import org.uet.dse.ocl2cypher.execution.Neo4jTestSupport;
+
+import org.uet.dse.ocl2cypher.source.model.SnapshotObserver;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.uet.dse.ocl2cypher.api.CoreOracle;
-import org.uet.dse.ocl2cypher.api.FrontendCompiler;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
-import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Neo4jCypherParserGate;
-import org.uet.dse.ocl2cypher.cypher.Realization;
 import org.uet.dse.ocl2cypher.cypher.Serializer;
-import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 import org.uet.dse.ocl2cypher.source.model.Snapshot;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
 
 /**
  * Medical-domain oracle replay. Every expected set is read from the CSV before
@@ -48,18 +41,16 @@ class MedicalInvariantReplayTest {
     }
 
     static Stream<DynamicTest> cases(boolean live,
-            MedicalNeo4jReplayTest.SharedGraph shared) throws Exception {
+            Neo4jTestSupport.SharedGraph shared) throws Exception {
         CarRentalFixture.Executable sourceFixture = CarRentalFixture.read(
                 BASE.resolve("medical.use"), BASE.resolve("medical.soil")).toExecutable();
-        SchemaModel schema = live ? scoped(sourceFixture.schema(), shared.namespace)
+        SchemaModel schema = live ? sourceFixture.inNamespace(shared.namespace()).schema()
                 : sourceFixture.schema();
         Snapshot snapshot = sourceFixture.snapshot();
-        var built = GraphBuilder.build(schema, snapshot);
-        assertTrue(built.isSuccess(), () -> built.diagnostics().toString());
-        GraphModel graph = built.value().graph();
 
         var specs = CaseStudyReplayer.loadInvariants(BASE.resolve("invariants.ocl"));
-        Map<String, Set<String>> expected = expected();
+        Map<String, Set<String>> expected = ExpectedViolations.read(
+                BASE.resolve("expected-violations.csv"));
         assertEquals(CASES, specs.size());
         assertEquals(new ArrayList<>(expected.keySet()), specs.stream()
                 .map(spec -> spec.context() + "::" + spec.name()).toList());
@@ -68,11 +59,9 @@ class MedicalInvariantReplayTest {
             String key = spec.context() + "::" + spec.name();
             return DynamicTest.dynamicTest((live ? "NEO4J/" : "LOCAL/") + key, () -> {
                 if (live) {
-                    Assumptions.assumeTrue("true".equalsIgnoreCase(
-                            System.getenv("OCL2CYPHER_RUN_MEDICAL_E2E")),
-                            "Medical database writes require OCL2CYPHER_RUN_MEDICAL_E2E=true");
+                    Neo4jTestSupport.assumeEnabled("OCL2CYPHER_RUN_MEDICAL_E2E");
                 }
-                var context = snapshot.objectsOfClass(schema, spec.context());
+                var context = SnapshotObserver.objectsOfClass(snapshot, schema, spec.context());
                 assertFalse(context.isEmpty(), "empty context would make the case vacuous");
                 assertTrue(context.containsAll(expected.get(key)),
                         "expected IDs must belong to the invariant context");
@@ -80,23 +69,16 @@ class MedicalInvariantReplayTest {
                 assertEquals(expected.get(key), new HashSet<>(CoreOracle.violationsOclEq(
                         spec.source(), schema, snapshot)), "source oracle: " + key);
 
-                var frontend = FrontendCompiler.compile(spec.source(), schema);
-                assertTrue(frontend.isSuccess(), () -> frontend.diagnostics().toString());
-                var document = frontend.value().get(0);
-                var core = CoreLowering.lower(schema, document, document.constraints.get(0));
-                assertTrue(core.isSuccess(), () -> core.diagnostics().toString());
-                var q = QCypTranslator.translate(core.value());
-                assertTrue(q.isSuccess(), () -> q.diagnostics().toString());
-
-                var qIds = QInterpreter.violations(schema, graph, core.value(), q.value());
+                var pipeline = TestPipeline.compile(spec.source(), schema, snapshot);
+                var graph = pipeline.graph();
+                var qIds = QInterpreter.violations(schema, graph, pipeline.core(),
+                        pipeline.query());
                 assertEquals(qIds.size(), new HashSet<>(qIds).size(),
                         "Q returned duplicate IDs: " + key);
                 assertEquals(expected.get(key), new HashSet<>(qIds), "Q oracle: " + key);
 
-                var realization = Realization.realize(q.value(), graph,
-                        CypherAst.Dialect.CYPHER_5);
-                assertTrue(realization.isSuccess(), () -> realization.diagnostics().toString());
-                String cypher = Serializer.cypherText(realization.value());
+                var artifact = pipeline.artifact();
+                String cypher = Serializer.cypherText(artifact);
                 assertFalse(cypher.isBlank());
                 assertTrue(cypher.length() < 20_000,
                         () -> key + " expanded to " + cypher.length() + " characters");
@@ -104,7 +86,7 @@ class MedicalInvariantReplayTest {
 
                 if (live) {
                     System.out.println("Medical E2E START: " + key);
-                    var executed = shared.execute(realization.value(), graph);
+                    var executed = shared.execute(Serializer.serialize(artifact), graph);
                     assertTrue(executed.isSuccess(), () -> "Neo4j execution failed for " + key
                             + ": " + executed.diagnostics());
                     var actual = executed.value().violationIds();
@@ -116,39 +98,5 @@ class MedicalInvariantReplayTest {
                 }
             });
         });
-    }
-
-    private static SchemaModel scoped(SchemaModel original, String modelKey) {
-        SchemaModel.Builder builder = SchemaModel.builder(modelKey);
-        original.classes().forEach(builder::clazz);
-        original.attributes().forEach(builder::attribute);
-        original.associations().forEach(builder::association);
-        return builder.build();
-    }
-
-    private static Map<String, Set<String>> expected() throws Exception {
-        var lines = Files.readAllLines(BASE.resolve("expected-violations.csv"));
-        assertEquals("invariant,ids,classification", lines.get(0));
-        Map<String, Set<String>> result = new LinkedHashMap<>();
-        for (String line : lines.subList(1, lines.size())) {
-            if (line.isBlank()) continue;
-            String[] fields = line.split(",", -1);
-            assertEquals(3, fields.length, line);
-            Set<String> ids = fields[1].isEmpty() ? Set.of()
-                    : Set.of(fields[1].split(";"));
-            assertNull(result.putIfAbsent(fields[0], ids), "duplicate expected row");
-            assertTrue(Set.of("ALL_PASS", "ALL_FAIL", "NON_VACUOUS_MIXED")
-                    .contains(fields[2]), "unknown classification: " + line);
-            if (fields[2].equals("ALL_PASS")) assertTrue(ids.isEmpty(), line);
-            if (fields[2].equals("ALL_FAIL")) assertFalse(ids.isEmpty(), line);
-        }
-        return result;
-    }
-
-    static String required(String key) {
-        String value = System.getenv(key);
-        assertNotNull(value, "E2E requires " + key);
-        assertFalse(value.isBlank(), "E2E requires nonblank " + key);
-        return value;
     }
 }

@@ -3,7 +3,6 @@ package org.uet.dse.ocl2cypher.cypher;
 import static org.uet.dse.ocl2cypher.cypher.CypherArtifacts.*;
 
 import java.util.List;
-import java.util.Optional;
 import org.uet.dse.ocl2cypher.core.CoreDeclaration;
 import org.uet.dse.ocl2cypher.cypher.CypherAst.*;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
@@ -26,9 +25,7 @@ final class CollectionRealization {
         CypherExpr anyMember = new QuantifiedPredicateExpression(
                 QuantifierKind.ANY, x, items, memberEq);
         CypherExpr value = exclude ? new UnaryExpr(UnaryOp.NOT, anyMember) : anyMember;
-        return new CaseExpr(List.of(
-                new WhenThen(isBottom(src), CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                CypherArtifacts.taggedScalar(OclType.BOOLEAN, value));
+        return guarded(isBottom(src), OclType.BOOLEAN, value);
     }
 
     /**
@@ -38,9 +35,9 @@ final class CollectionRealization {
      * bottom is kept, not an empty collection.
      */
     CypherExpr realizeMaterialize(QNode.QExpr.Materialize mat, Ctx ctx) {
-        MaterializedPlan mp = materializePlan(mat.plan, ctx);
+        CypherExpr materialized = materializePlan(mat.plan, ctx);
         // Items are already tagged element maps.
-        return owner.bindOnce("materializedPlan", mp.value(), plan -> {
+        return owner.bindOnce("materializedPlan", materialized, plan -> {
             CypherExpr bottom = new PropertyAccess(plan, CypherArtifacts.OCL_BOTTOM);
             CypherExpr items = new PropertyAccess(plan, CypherArtifacts.OCL_ITEMS);
             return new CaseExpr(List.of(
@@ -68,68 +65,37 @@ final class CollectionRealization {
         });
     }
 
-    private MaterializedPlan planValue(CypherExpr items, CypherExpr bottomGuard) {
-        return new MaterializedPlan(new MapExpr(List.of(
+    /** A materialized plan is one carrier, so its items and bottom flag share evaluation. */
+    private CypherExpr planValue(CypherExpr items, CypherExpr bottomGuard) {
+        return new MapExpr(List.of(
                 new MapEntry(CypherArtifacts.OCL_ITEMS, items),
-                new MapEntry(CypherArtifacts.OCL_BOTTOM, bottomGuard))));
+                new MapEntry(CypherArtifacts.OCL_BOTTOM, bottomGuard)));
     }
 
-    private MaterializedPlan bindPlanOnce(String base, MaterializedPlan plan,
-            java.util.function.BiFunction<CypherExpr, CypherExpr, MaterializedPlan> body) {
+    private CypherExpr bindPlanOnce(String base, CypherExpr plan,
+            java.util.function.BiFunction<CypherExpr, CypherExpr, CypherExpr> body) {
         String alias = owner.fresh(base);
         CypherExpr reference = new VariableExpr(alias);
         CypherExpr items = new PropertyAccess(reference, CypherArtifacts.OCL_ITEMS);
         CypherExpr bottom = new PropertyAccess(reference, CypherArtifacts.OCL_BOTTOM);
-        MaterializedPlan transformed = body.apply(items, bottom);
-        return new MaterializedPlan(owner.bindOnce(alias, plan.value(), transformed.value()));
+        CypherExpr transformed = body.apply(items, bottom);
+        return owner.bindOnce(alias, plan, transformed);
     }
 
-    MaterializedPlan materializePlan(QNode.QPlan plan, Ctx ctx) {
+    CypherExpr materializePlan(QNode.QPlan plan, Ctx ctx) {
         if (plan instanceof QNode.QPlan.FromCollection fc) {
             CypherExpr source = owner.realizeExpr(fc.collection, ctx);
-            return new MaterializedPlan(owner.bindOnce("collectionSource", source, value ->
+            return owner.bindOnce("collectionSource", source, value ->
                     planValue(new PropertyAccess(value, CypherArtifacts.OCL_ITEMS),
-                            isBottom(value)).value()));
+                            isBottom(value)));
         }
         if (plan instanceof QNode.QPlan.NavigateMany nav) {
-            if (nav.associationClass) {
-                return materializeAssociationClassPlan(nav, ctx);
-            }
-            if (nav.viaAssociationClass) {
-                return materializeParticipantThroughAssociationClassPlan(nav, ctx);
-            }
-            CypherExpr src = owner.realizeExpr(nav.source, ctx);
-            Optional<String> boundSourceAlias = ctx.nodeAlias(nav.source);
-            String roleParam = owner.fresh("__oclRole");
-            owner.addParam(roleParam, "Physical:Role", QueryParameter.Origin.GENERATED, nav.roleName);
-            CypherExpr value = owner.bindOnce("navigationSource", src, source ->
-                    owner.navigation.bindQualifiersOnce(nav.qualifiers, ctx, qualifierValues -> {
-            String o = owner.fresh("o");
-            String t = owner.fresh("t");
-            NodePattern sourceNode = boundSourceAlias
-                    .map(alias -> new NodePattern(alias, List.of(), List.of()))
-                    .orElseGet(() -> new NodePattern(o, List.of("Object"),
-                            owner.withModel(new PropertyMapEntry("use_id", payload(source)))));
-            Pattern navP = new Pattern(List.of(new PathPattern(
-                    List.of(sourceNode,
-                            new NodePattern(t, List.of("Object"), owner.modelProperty())),
-                    List.of(new RelPattern(owner.fresh("rel"), owner.navigation.binaryLinkType(nav.associationKey),
-                             nav.reverse ? RelDirection.INCOMING : RelDirection.OUTGOING,
-                             owner.navigation.navigationProperties(roleParam, nav.associationKey, nav.reverse,
-                                    qualifierValues))))));
-            CypherQuery sub = new CypherQuery(List.of(
-                    new MatchClause(navP, null),
-                    new ReturnClause(nav.type.kind() == OclType.Kind.SET,
-                            List.of(new ProjectionItem(taggedObject(t, nav.type.elementType()),
-                                    null)))),
-                    true);
-            return planValue(new CollectSubquery(sub),
-                    or(isBottom(source), owner.navigation.qualifierBottom(qualifierValues))).value();
-            }));
-            return new MaterializedPlan(value);
+            return collectNavigation(nav, ctx, owner.navigation.patternFor(nav.associationClass,
+                    nav.viaAssociationClass, ctx.nodeAlias(nav.source), nav.associationKey,
+                    nav.reverse));
         }
         if (plan instanceof QNode.QPlan.Filter flt) {
-            MaterializedPlan inner = materializePlan(flt.source, ctx);
+            CypherExpr inner = materializePlan(flt.source, ctx);
             String x = owner.fresh("x");
             Ctx filtered = ctx.child();
             filtered.bind(flt.iterator, new VariableExpr(x));
@@ -146,7 +112,7 @@ final class CollectionRealization {
                                 new MapEntry("predicate", predicate))));
                 CypherExpr evaluated = new ListComprehension(x, innerItems, null,
                         evaluatedEntry);
-                return new MaterializedPlan(owner.bindOnce("filterRows", evaluated, rows -> {
+                return owner.bindOnce("filterRows", evaluated, rows -> {
                     String rowName = owner.fresh("filterRow");
                     CypherExpr row = new VariableExpr(rowName);
                     CypherExpr predicate = new PropertyAccess(row, "predicate");
@@ -164,12 +130,12 @@ final class CollectionRealization {
                                             new BooleanLiteral(false)));
                     CypherExpr filteredItems = new ListComprehension(rowName, rows,
                             keep, new PropertyAccess(row, "item"));
-                    return planValue(filteredItems, innerBottom).value();
-                }));
+                    return planValue(filteredItems, innerBottom);
+                });
             });
         }
         if (plan instanceof QNode.QPlan.Collect collect) {
-            MaterializedPlan inner = materializePlan(collect.source, ctx);
+            CypherExpr inner = materializePlan(collect.source, ctx);
             String x = owner.fresh("x");
             Ctx collected = ctx.child();
             collected.bind(collect.iterator, new VariableExpr(x));
@@ -207,7 +173,7 @@ final class CollectionRealization {
             return planValue(new CollectSubquery(sub), new BooleanLiteral(false));
         }
         if (plan instanceof QNode.QPlan.Distinct distinct) {
-            MaterializedPlan inner = materializePlan(distinct.source, ctx);
+            CypherExpr inner = materializePlan(distinct.source, ctx);
             return bindPlanOnce("distinctInputPlan", inner, (innerItems, innerBottom) ->
                     planValue(owner.scalars.distinctAtomicItems(innerItems), innerBottom));
         }
@@ -224,69 +190,48 @@ final class CollectionRealization {
             }
             String alias = owner.fresh("planLetValue");
             bodyCtx.bind(let.binder, new VariableExpr(alias));
-            MaterializedPlan body = materializePlan(let.body, bodyCtx);
-            return new MaterializedPlan(owner.bindOnce(alias, value, body.value()));
+            return owner.bindOnce(alias, value, materializePlan(let.body, bodyCtx));
         }
         throw new RealizeError("R_UNCOVERED_CONSTRUCTOR",
                 "materialize of plan " + plan.getClass().getSimpleName() + " is future work");
     }
 
-    private MaterializedPlan materializeAssociationClassPlan(QNode.QPlan.NavigateMany nav,
-                                                              Ctx ctx) {
+    /**
+     * Shared shape of every to-many navigation: the source and the qualifiers are
+     * bound once, one MATCH subquery collects the tagged targets, and the plan is
+     * bottom when the source or a qualifier is.
+     */
+    private CypherExpr collectNavigation(QNode.QPlan.NavigateMany nav, Ctx ctx,
+                                         NavigationRealization.NavigationPattern pattern) {
         CypherExpr src = owner.realizeExpr(nav.source, ctx);
-        String roleParam = owner.fresh("__oclRole");
-        owner.addParam(roleParam, "Physical:Role", QueryParameter.Origin.GENERATED, nav.roleName);
-        CypherExpr value = owner.bindOnce("associationSource", src, source ->
+        String roleParam = owner.navigation.roleParameter(nav.roleName);
+        String sourceBase = nav.associationClass || nav.viaAssociationClass
+                ? "associationSource" : "navigationSource";
+        return owner.bindOnce(sourceBase, src, source ->
                 owner.navigation.bindQualifiersOnce(nav.qualifiers, ctx, qualifierValues -> {
-        String participant = owner.fresh("participant");
-        String occurrence = owner.fresh("associationClass");
-        Pattern pattern = owner.navigation.associationClassObjectPath(
-                participant, occurrence, source, roleParam, nav.associationKey,
-                nav.reverse, qualifierValues);
-        CypherQuery sub = new CypherQuery(List.of(
-                new MatchClause(pattern, null),
-                new ReturnClause(nav.type.kind() == OclType.Kind.SET,
-                        List.of(new ProjectionItem(
-                                taggedObject(occurrence, nav.type.elementType()), null)))),
-                true);
-        return planValue(new CollectSubquery(sub),
-                or(isBottom(source), owner.navigation.qualifierBottom(qualifierValues))).value();
-        }));
-        return new MaterializedPlan(value);
-    }
-
-    private MaterializedPlan materializeParticipantThroughAssociationClassPlan(
-            QNode.QPlan.NavigateMany nav, Ctx ctx) {
-        CypherExpr src = owner.realizeExpr(nav.source, ctx);
-        String roleParam = owner.fresh("__oclRole");
-        owner.addParam(roleParam, "Physical:Role", QueryParameter.Origin.GENERATED, nav.roleName);
-        CypherExpr value = owner.bindOnce("associationSource", src, sourceValue ->
-                owner.navigation.bindQualifiersOnce(nav.qualifiers, ctx, qualifierValues -> {
-        String source = owner.fresh("participant");
-        String occurrence = owner.fresh("associationClass");
-        String target = owner.fresh("target");
-        Pattern pattern = owner.navigation.associationClassParticipantPath(source, occurrence, target,
-                sourceValue, roleParam, nav.associationKey, nav.reverse, qualifierValues);
-        CypherQuery sub = new CypherQuery(List.of(
-                new MatchClause(pattern, null),
-                new ReturnClause(nav.type.kind() == OclType.Kind.SET,
-                        List.of(new ProjectionItem(taggedObject(target, nav.type.elementType()), null)))),
-                true);
-        return planValue(new CollectSubquery(sub),
-                or(isBottom(sourceValue), owner.navigation.qualifierBottom(qualifierValues))).value();
-        }));
-        return new MaterializedPlan(value);
+                    NavigationRealization.NavigationMatch match =
+                            pattern.build(source, roleParam, qualifierValues);
+                    CypherQuery sub = new CypherQuery(List.of(
+                            new MatchClause(match.pattern(), null),
+                            new ReturnClause(nav.type.kind() == OclType.Kind.SET,
+                                    List.of(new ProjectionItem(
+                                            taggedObject(match.target(), nav.type.elementType()),
+                                            null)))),
+                            true);
+                    return planValue(new CollectSubquery(sub),
+                            or(isBottom(source), owner.navigation.qualifierBottom(qualifierValues)));
+                }));
     }
 
     private CypherExpr foldPlanPredicates(QNode.QPlan plan,
                                                 CoreDeclaration binder,
                                                 QNode.QExpr predicate, Ctx ctx) {
-        MaterializedPlan mp = materializePlan(plan, ctx);
+        CypherExpr materialized = materializePlan(plan, ctx);
         String x = owner.fresh("x");
         Ctx sub = ctx.child();
         sub.bind(binder, new VariableExpr(x));
         CypherExpr pred = owner.realizeExpr(predicate, sub);
-        return owner.bindOnce("foldInputPlan", mp.value(), planValue ->
+        return owner.bindOnce("foldInputPlan", materialized, planValue ->
                 new MapExpr(List.of(
                         new MapEntry("predicates", new ListComprehension(x,
                                 new PropertyAccess(planValue, CypherArtifacts.OCL_ITEMS),

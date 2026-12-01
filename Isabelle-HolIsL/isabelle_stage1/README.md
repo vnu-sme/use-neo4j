@@ -1,6 +1,8 @@
-# Stage: OCL validation and OCL -> graph-query compilation
+# Technical notes: OCL validation, compilation and correctness
 
-This package extends the previous class/snapshot/graph builder formalization.
+This note describes the session `UML_OCL_Graph_Verification` in this directory.
+Installation, the build command and the theory map are in the
+[parent README](../README.md).
 
 ## Architecture
 
@@ -119,8 +121,9 @@ Existing record literals therefore need explicit values for these new fields.
 
 Integers and Reals remain mathematical domains. Comparisons with USE must
 stay within the selected runtime's numeric range; the formal arithmetic
-theorems do not establish machine-overflow behavior. The worktree does not
-include the Cypher text backend, parser pipeline or native tagged-value layer.
+theorems do not establish machine-overflow behavior. The Cypher text backend,
+the parser pipeline and the tagged-value representation belong to the Java
+tool in `../../ocl2cypher` and are checked there by tests, not by these proofs.
 
 The full model is accepted by:
 
@@ -201,6 +204,11 @@ build_label_iff_subclass
 build_class_scan_exact
 snapshot_scan_ids_exact
 transformation_correct
+resolve_expr_preserves_source_value
+realize_expr_preserves_value
+validation_preserved
+ocl_cypher_expr_correct
+ocl_cypher_correct
 ```
 
 Thus successful compilation implies that the source OCL was valid with respect
@@ -237,7 +245,8 @@ The logical UML navigation direction is combined with the physical graph directi
 
 ## Final restricted Cypher AST
 
-`Cypher.thy` adds the final formal target artifact:
+`Cypher.thy` defines the restricted Cypher AST and `realize_query`;
+`Compile.thy` composes the whole compiler into the final formal target artifact:
 
 ```isabelle
 compile_cypher ::
@@ -263,7 +272,8 @@ OCL surface
    -> realize_query (restricted Cypher AST)
 ```
 
-Concrete string serialization remains a pure target-syntax boundary and should be handled by a later pretty-printer theory/tool.
+Concrete string serialization is a pure target-syntax step; it is implemented
+by the Java tool and checked by tests and by the Neo4j Cypher parser.
 
 ## Executable Branch--Employee case study
 
@@ -285,16 +295,16 @@ Its executable checks evaluate to:
 TraverseIn
 ```
 
-Run the complete session from the repository root with:
+Run the complete session from the parent directory (`Isabelle-HolIsL`) with:
 
 ```bash
-./isabelle-cli build -D isabelle_stage1
+isabelle build -v -d isabelle_stage1 UML_OCL_Graph_Verification
 ```
 
-Open it interactively with:
+Open the example interactively with:
 
 ```bash
-./isabelle-cli jedit -d isabelle_stage1 isabelle_stage1/Example.thy
+isabelle jedit -d isabelle_stage1 -l HOL isabelle_stage1/Example.thy
 ```
 
 ## Semantic preservation
@@ -324,7 +334,28 @@ Its final theorem `transformation_correct` combines:
 - successful OCL-to-query compilation; and
 - exact equality of the source and target violation sets.
 
-Consequently, the Isabelle development now contains the closed theorem that
-corresponds to the paper's main correctness claim. Concrete serialization and
-execution against an external Neo4j server remain implementation/integration
-work, not missing obligations of this abstract transformation theorem.
+`transformation_correct` is stated at the level of the graph-query AST. The
+end-to-end statement over source OCL and the restricted Cypher AST is given in
+`OclCypherCorrectness.thy` (next section). Concrete serialization and execution
+against an external Neo4j server remain implementation/integration work, not
+missing obligations of these theorems.
+
+## End-to-end OCL-to-Cypher correctness
+
+`OclCypherCorrectness.thy` composes the source-side result
+`resolve_expr_preserves_source_value` with the Cypher-side result
+`realize_expr_preserves_value` and the query-level theorem
+`transformation_correct`, over the concrete observations of `Adequacy.thy`:
+
+- `ocl_cypher_expr_correct`: for every expression with
+  `infer_type M C Gamma e = Some t`, `eval_cy_expr` on the graph `build Sigma M S`
+  of the generated expression `compile_ocl_expr Sigma M C Gamma e` equals
+  `eval_ocl` of `e` on the snapshot `S`.
+- `ocl_cypher_correct`: if `build_admissible Sigma M S` and
+  `compile_cypher Sigma M I = Some cq`, then the generated graph conforms to
+  `MM_Graph`, `obj_id` is a bijection from snapshot objects to graph nodes,
+  the query predicate is the compiled invariant body, every object obtains the
+  same predicate value on both sides, and both `cypher_violations` and
+  `cypher_result_ids` of `cq` equal `snapshot_ocl_violations Sigma M S I`.
+
+These are the theorems cited as the final correctness result of the tool.

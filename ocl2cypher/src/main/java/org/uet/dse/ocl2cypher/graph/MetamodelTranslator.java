@@ -18,21 +18,13 @@ import org.uet.dse.ocl2cypher.source.model.UmlAttribute;
 /** Instantiates the M2 {@link MetamodelMapping} templates for one M1 schema. */
 public final class MetamodelTranslator {
 
-    public enum ResultKind {
-        SCALAR,
-        SET,
-        BAG
-    }
-
     public record ClassBinding(String semanticSourceKey,
                                MetamodelMapping.NodeBinding declarationNode,
-                               MetamodelMapping.NodeBinding objectNode,
-                               MetamodelMapping.RelationshipBinding objectTyping) {
+                               MetamodelMapping.NodeBinding objectNode) {
         public ClassBinding {
             Objects.requireNonNull(semanticSourceKey);
             Objects.requireNonNull(declarationNode);
             Objects.requireNonNull(objectNode);
-            Objects.requireNonNull(objectTyping);
         }
     }
 
@@ -51,23 +43,6 @@ public final class MetamodelTranslator {
             Objects.requireNonNull(slotOwnership);
             Objects.requireNonNull(slotTyping);
             Objects.requireNonNull(valueProperty);
-        }
-    }
-
-    public record NavigationBinding(String semanticSourceKey,
-                                    String receiverClassKey,
-                                    String targetClassKey,
-                                    String roleName,
-                                    boolean reverse,
-                                    ResultKind resultKind,
-                                    String physicalType) {
-        public NavigationBinding {
-            Objects.requireNonNull(semanticSourceKey);
-            Objects.requireNonNull(receiverClassKey);
-            Objects.requireNonNull(targetClassKey);
-            Objects.requireNonNull(roleName);
-            Objects.requireNonNull(resultKind);
-            Objects.requireNonNull(physicalType);
         }
     }
 
@@ -90,7 +65,6 @@ public final class MetamodelTranslator {
                                    UmlAssociation.QualifierEnd end,
                                    String name,
                                    org.uet.dse.ocl2cypher.runtime.OclType declaredType,
-                                   MetamodelMapping.PropertyBinding property,
                                    String storageProperty,
                                    boolean finiteDomainComplete) {
         public QualifierBinding {
@@ -98,7 +72,6 @@ public final class MetamodelTranslator {
             Objects.requireNonNull(end);
             Objects.requireNonNull(name);
             Objects.requireNonNull(declaredType);
-            Objects.requireNonNull(property);
             Objects.requireNonNull(storageProperty);
         }
     }
@@ -106,16 +79,12 @@ public final class MetamodelTranslator {
     public record AssociationBinding(String semanticSourceKey,
                                      MetamodelMapping.RelationshipBinding declaration,
                                      MetamodelMapping.RelationshipBinding link,
-                                     NavigationBinding forward,
-                                     NavigationBinding reverse,
                                      List<QualifierBinding> qualifiers,
                                      Optional<AssociationClassBinding> associationClass) {
         public AssociationBinding {
             Objects.requireNonNull(semanticSourceKey);
             Objects.requireNonNull(declaration);
             Objects.requireNonNull(link);
-            Objects.requireNonNull(forward);
-            Objects.requireNonNull(reverse);
             qualifiers = List.copyOf(qualifiers);
             associationClass = Objects.requireNonNull(associationClass);
         }
@@ -189,8 +158,7 @@ public final class MetamodelTranslator {
                     mapping.node(MetamodelMapping.NodeKind.CLASS),
                     mapping.node(classifier.isAssociationClass()
                             ? MetamodelMapping.NodeKind.ASSOCIATION_CLASS_OBJECT
-                            : MetamodelMapping.NodeKind.OBJECT),
-                    mapping.relationship(MetamodelMapping.RelationshipKind.OBJECT_TYPING)));
+                            : MetamodelMapping.NodeKind.OBJECT)));
         }
 
         Map<String, AttributeBinding> attributes = new LinkedHashMap<>();
@@ -227,13 +195,15 @@ public final class MetamodelTranslator {
             List<QualifierBinding> qualifiers = new ArrayList<>();
             Result<List<QualifierBinding>> sourceQualifierBindings = qualifierBindings(
                     mapping, association, association.sourceEndQualifiers(),
-                    UmlAssociation.QualifierEnd.SOURCE, "sourceQualifier::");
+                    UmlAssociation.QualifierEnd.SOURCE,
+                    Uml2GraphEncodingContract.Property.qualifierPrefix(true));
             if (sourceQualifierBindings.isFailure()) return Result.failure(
                     sourceQualifierBindings.primaryDiagnostic());
             qualifiers.addAll(sourceQualifierBindings.value());
             Result<List<QualifierBinding>> targetQualifierBindings = qualifierBindings(
                     mapping, association, association.targetEndQualifiers(),
-                    UmlAssociation.QualifierEnd.TARGET, "targetQualifier::");
+                    UmlAssociation.QualifierEnd.TARGET,
+                    Uml2GraphEncodingContract.Property.qualifierPrefix(false));
             if (targetQualifierBindings.isFailure()) return Result.failure(
                     targetQualifierBindings.primaryDiagnostic());
             qualifiers.addAll(targetQualifierBindings.value());
@@ -254,41 +224,17 @@ public final class MetamodelTranslator {
                         mapping.relationship(MetamodelMapping.RelationshipKind
                                 .ASSOCIATION_CLASS_SCHEMA_TARGET),
                         node,
-                        mapping.associationClassParticipant(
-                                MetamodelMapping.RelationshipKind
-                                        .ASSOCIATION_CLASS_SOURCE_PARTICIPANT),
-                        mapping.associationClassParticipant(
-                                MetamodelMapping.RelationshipKind
-                                        .ASSOCIATION_CLASS_TARGET_PARTICIPANT)));
+                        mapping.relationship(MetamodelMapping.RelationshipKind
+                                .ASSOCIATION_CLASS_SOURCE_PARTICIPANT),
+                        mapping.relationship(MetamodelMapping.RelationshipKind
+                                .ASSOCIATION_CLASS_TARGET_PARTICIPANT)));
             }
             associations.put(association.key(), new AssociationBinding(
-                    association.key(), declaration, link,
-                    navigation(association.key() + "::" + association.targetRole(),
-                            association.sourceClassKey(), association.targetClassKey(),
-                            association.targetRole(), false, association.targetUpper(),
-                            association.isUnique(), link.physicalType()),
-                    navigation(association.key() + "::" + association.sourceRole(),
-                            association.targetClassKey(), association.sourceClassKey(),
-                            association.sourceRole(), true, association.sourceUpper(),
-                            association.isUnique(), link.physicalType()),
-                    qualifiers,
+                    association.key(), declaration, link, qualifiers,
                     associationClass));
         }
         return Result.success(new Catalogue(schema.modelKey(), mapping,
                 classes, attributes, associations));
-    }
-
-    private static NavigationBinding navigation(
-            String key, String receiver, String target, String role, boolean reverse,
-            int upper, boolean unique, String physicalType) {
-        // UML/OCL classifies an association end as many-valued only when the
-        // upper bound is unbounded or greater than one.  In particular [0..0]
-        // is still a scalar (always absent) end; treating it as a collection
-        // here would disagree with SchemaModel.Navigation.toMany().
-        boolean many = upper == -1 || upper > 1;
-        ResultKind kind = !many ? ResultKind.SCALAR
-                : unique ? ResultKind.SET : ResultKind.BAG;
-        return new NavigationBinding(key, receiver, target, role, reverse, kind, physicalType);
     }
 
     private static boolean validMultiplicity(int lower, int upper) {
@@ -309,23 +255,16 @@ public final class MetamodelTranslator {
                                 + " end of association " + association.key()
                                 + ": " + qualifier.name());
             }
-            try {
-                result.add(new QualifierBinding(index, end, qualifier.name(),
-                        qualifier.declaredType(), mapping.property(qualifier.declaredType()),
-                        prefix + index, qualifier.finiteDomainComplete()));
-            } catch (IllegalArgumentException unsupported) {
-                return Result.failure(Stage.T_MM, "MM_UNSUPPORTED_VALUE_TYPE",
-                        unsupported.getMessage());
-            }
+            // UmlQualifier already rejects non-atomic types, so no codec check is needed here.
+            result.add(new QualifierBinding(index, end, qualifier.name(),
+                    qualifier.declaredType(), prefix + index, qualifier.finiteDomainComplete()));
         }
         return Result.success(List.copyOf(result));
     }
 
     private static MetamodelMapping.RelationshipBinding withPhysicalType(
             MetamodelMapping.RelationshipBinding binding, String physicalType) {
-        return new MetamodelMapping.RelationshipBinding(binding.sourceReference(),
-                binding.projection(), physicalType, binding.sourceKind(),
-                binding.targetKind(), binding.keyKind());
+        return new MetamodelMapping.RelationshipBinding(binding.projection(), physicalType);
     }
 
     private static Result<Catalogue> failure(String code, String message) {

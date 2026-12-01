@@ -10,7 +10,6 @@ import org.uet.dse.ocl2cypher.core.CoreExpr;
 import org.uet.dse.ocl2cypher.core.CoreInterpreter;
 import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.runtime.OclEquality;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
@@ -108,7 +107,7 @@ class CoercionRefinementTest {
         OclValue q = QInterpreter.evalExpr(SCHEMA, GRAPH, environment, qExpression);
         assertEquals(expression.type(), core.type());
         assertEquals(expression.type(), q.type());
-        assertEquals(OclEquality.BoolKind.TRUE, OclEquality.equal(core, q));
+        assertEquals(core, q);
         return q;
     }
 }

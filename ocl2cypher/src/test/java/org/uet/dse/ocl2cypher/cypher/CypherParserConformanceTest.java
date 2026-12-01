@@ -3,6 +3,7 @@ package org.uet.dse.ocl2cypher.cypher;
 import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
 
 import org.uet.dse.ocl2cypher.support.CapabilityEvidence;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
 
 import java.math.BigInteger;
 import java.util.List;
@@ -14,13 +15,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
-import org.uet.dse.ocl2cypher.api.FrontendCompiler;
 import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
 import org.uet.dse.ocl2cypher.diagnostics.Stage;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
 import org.uet.dse.ocl2cypher.source.omg.OclOperation;
@@ -189,23 +187,13 @@ class CypherParserConformanceTest {
     }
 
     private static String compileViolation(String source, SchemaModel schema, Snapshot snapshot) {
-        var artifact = compileViolationResult(source, schema, snapshot);
-        assertTrue(artifact.isSuccess(), () -> "R: " + artifact.diagnostics());
-        return Serializer.cypherText(artifact.value());
+        return TestPipeline.compile(source, schema, snapshot).cypher();
     }
 
     private static Result<CypherAst.GeneratedArtifact> compileViolationResult(
             String source, SchemaModel schema, Snapshot snapshot) {
-        var frontend = FrontendCompiler.compile(source, schema);
-        assertTrue(frontend.isSuccess(), () -> "frontend: " + frontend.diagnostics());
-        var document = frontend.value().get(0);
-        var core = CoreLowering.lower(schema, document, document.constraints.get(0));
-        assertTrue(core.isSuccess(), () -> "core: " + core.diagnostics());
-        var graph = GraphBuilder.build(schema, snapshot);
-        assertTrue(graph.isSuccess(), () -> "graph: " + graph.diagnostics());
-        var query = ExpressionChecks.translate(core.value());
-        assertTrue(query.isSuccess(), () -> "Q: " + query.diagnostics());
-        return Realization.realize(query.value(), graph.value().graph(),
+        var pipeline = TestPipeline.compile(source, schema, snapshot);
+        return Realization.realize(pipeline.query(), pipeline.graph(),
                 CypherAst.Dialect.CYPHER_5);
     }
 

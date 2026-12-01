@@ -2,7 +2,6 @@ package org.uet.dse.ocl2cypher.source.model;
 
 import java.util.*;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
-import org.uet.dse.ocl2cypher.runtime.OclEquality;
 
 /**
  * The finite source snapshot {@code SN} at M0: typed objects, attribute
@@ -104,11 +103,6 @@ public final class Snapshot {
                     : List.copyOf(qualifiers.subList(sourceCount, qualifiers.size()));
         }
 
-        public List<QualifierValue> qualifierValuesForNavigation(UmlAssociation association,
-                                                                  boolean reverse) {
-            return qualifierValuesForEnd(association, reverse);
-        }
-
         private static List<QualifierValue> joined(List<QualifierValue> source,
                                                     List<QualifierValue> target) {
             ArrayList<QualifierValue> result = new ArrayList<>(
@@ -145,16 +139,6 @@ public final class Snapshot {
     }
 
     /** {@code |Inst_SN(C)|}: identity via {@code stableId} where {@code dyn(o) ⊑* C}. */
-    public List<String> objectsOfClass(SchemaModel sm, String classKey) {
-        List<String> r = new ArrayList<>();
-        for (ObjectDef o : objects.values()) {
-            if (sm.conforms(o.dynamicClassKey, classKey)) {
-                r.add(o.stableId);
-            }
-        }
-        return Collections.unmodifiableList(r);
-    }
-
     public boolean hasObject(String stableId) {
         return objects.containsKey(stableId);
     }
@@ -181,113 +165,11 @@ public final class Snapshot {
         return links;
     }
 
-    public List<String> linkTargets(SchemaModel sm, String role, String sourceStableId) {
-        return linkTargets(sm, role, sourceStableId, false, List.of());
-    }
-
-    public List<String> linkTargets(SchemaModel sm, String role, String sourceStableId,
-                                    boolean reverse, List<OclValue> qualifierValues) {
-        var object = object(sourceStableId);
-        var navigation = sm.navigation(object.dynamicClassKey, role);
-        if (navigation == null || navigation.reverse() != reverse) {
-            throw new IllegalArgumentException("no association for role " + role);
-        }
-        var assoc = navigation.association();
-        // An empty qualifier list is the low-level observer's wildcard read;
-        // OCL admission enforces explicit arity for qualified navigation.
-        List<UmlQualifier> qualifierDeclarations = assoc.qualifiersForNavigation(reverse);
-        if (!qualifierValues.isEmpty()
-                && qualifierValues.size() != qualifierDeclarations.size()) {
-            return List.of();
-        }
-        List<String> r = new ArrayList<>();
-        for (LinkDef l : links) {
-            boolean endpoint = reverse
-                    ? l.targetStableId.equals(sourceStableId)
-                    : l.sourceStableId.equals(sourceStableId);
-            UmlAssociation linkAssociation = sm.associationByName(l.associationName);
-            if (linkAssociation == null) {
-                linkAssociation = sm.associationByRole(l.associationName);
-            }
-            if (linkAssociation == null || !linkAssociation.key().equals(assoc.key()) || !endpoint) {
-                continue;
-            }
-            if (!qualifierValues.isEmpty()) {
-                List<QualifierValue> stored = l.qualifierValuesForNavigation(assoc, reverse);
-                boolean matches = stored.size() == qualifierValues.size();
-                for (int i = 0; matches && i < qualifierValues.size(); i++) {
-                    matches = stored.get(i).name().equals(qualifierDeclarations.get(i).name());
-                    Object raw = stored.get(i).value();
-                    OclValue expected = qualifierValues.get(i);
-                    matches = raw instanceof OclValue ov
-                            ? org.uet.dse.ocl2cypher.runtime.OclEquality.equal(ov, expected)
-                                    == org.uet.dse.ocl2cypher.runtime.OclEquality.BoolKind.TRUE
-                            : String.valueOf(raw).equals(qualifierText(expected));
-                }
-                if (!matches) {
-                    continue;
-                }
-            }
-            r.add(reverse ? l.sourceStableId : l.targetStableId);
-        }
-        return Collections.unmodifiableList(r);
-    }
-
-    /** Source observer for participant-to-association-class-object navigation. */
-    public List<String> associationClassObjects(SchemaModel sm, String associationClassName,
-                                                String participantStableId,
-                                                List<OclValue> qualifierValues) {
-        var navigation = sm.associationClassNavigation(
-                object(participantStableId).dynamicClassKey, associationClassName);
-        if (navigation == null) {
-            throw new IllegalArgumentException("no association-class navigation "
-                    + associationClassName);
-        }
-        List<UmlQualifier> qualifierDeclarations = navigation.association()
-                .qualifiersForNavigation(navigation.receiverIsTarget());
-        if (!qualifierValues.isEmpty()
-                && qualifierValues.size() != qualifierDeclarations.size()) {
-            return List.of();
-        }
-        List<String> result = new ArrayList<>();
-        for (LinkDef link : links) {
-            if (link.associationClassObjectStableId == null) continue;
-            UmlAssociation association = sm.associationByName(link.associationName);
-            if (association == null || !association.key().equals(
-                    navigation.association().key())) continue;
-            String participant = navigation.receiverIsTarget()
-                    ? link.targetStableId : link.sourceStableId;
-            if (!participantStableId.equals(participant)) continue;
-            if (!qualifierValues.isEmpty()) {
-                List<QualifierValue> stored = link.qualifierValuesForNavigation(
-                        association, navigation.receiverIsTarget());
-                boolean matches = stored.size() == qualifierValues.size();
-                for (int i = 0; matches && i < qualifierValues.size(); i++) {
-                    Object raw = stored.get(i).value();
-                    matches = raw instanceof OclValue value
-                            && OclEquality.equal(value, qualifierValues.get(i))
-                                    == OclEquality.BoolKind.TRUE;
-                }
-                if (!matches) continue;
-            }
-            result.add(link.associationClassObjectStableId);
-        }
-        return Collections.unmodifiableList(result);
-    }
-
-    private static String qualifierText(OclValue value) {
-        if (value instanceof OclValue.IntegerValue i) return i.value().toString();
-        if (value instanceof OclValue.RealValue r) return r.value().toPlainString();
-        if (value instanceof OclValue.StringValue s) return s.value();
-        if (value instanceof OclValue.BooleanValue b) return Boolean.toString(
-                b.bool() == OclValue.BooleanValue.Bool3.TRUE);
-        return String.valueOf(value);
-    }
-
     public static final class Builder {
         private final Map<String, ObjectDef> objects = new LinkedHashMap<>();
         private final Map<String, Map<String, OclValue>> slots = new LinkedHashMap<>();
         private final List<LinkDef> links = new ArrayList<>();
+        private final Set<String> associationClassObjects = new HashSet<>();
 
         public Builder object(String stableId, String dynamicClass) {
             if (objects.containsKey(stableId)) {
@@ -354,19 +236,7 @@ public final class Snapshot {
         public Builder associationClassLink(String objectStableId, String associationName,
                                             String sourceStableId, String targetStableId,
                                             List<QualifierValue> qualifiers) {
-            if (!objects.containsKey(objectStableId)) {
-                throw new IllegalArgumentException("association-class occurrence is not an object: "
-                        + objectStableId);
-            }
-            if (!objects.containsKey(sourceStableId) || !objects.containsKey(targetStableId)) {
-                throw new IllegalArgumentException("association-class participant is not an object: "
-                        + sourceStableId + " -> " + targetStableId);
-            }
-            if (links.stream().anyMatch(link -> objectStableId.equals(
-                    link.associationClassObjectStableId))) {
-                throw new IllegalArgumentException("association-class object has multiple links: "
-                        + objectStableId);
-            }
+            requireAssociationClassLink(objectStableId, sourceStableId, targetStableId);
             links.add(new LinkDef(associationName, sourceStableId, targetStableId,
                     qualifiers, objectStableId));
             return this;
@@ -378,6 +248,15 @@ public final class Snapshot {
                                                    String targetStableId,
                                                    List<QualifierValue> sourceEndQualifiers,
                                                    List<QualifierValue> targetEndQualifiers) {
+            requireAssociationClassLink(objectStableId, sourceStableId, targetStableId);
+            links.add(new LinkDef(associationName, sourceStableId, targetStableId,
+                    sourceEndQualifiers, targetEndQualifiers, objectStableId));
+            return this;
+        }
+
+        /** Both participants and the occurrence are objects; one link per occurrence. */
+        private void requireAssociationClassLink(String objectStableId, String sourceStableId,
+                                                 String targetStableId) {
             if (!objects.containsKey(objectStableId)) {
                 throw new IllegalArgumentException("association-class occurrence is not an object: "
                         + objectStableId);
@@ -386,14 +265,10 @@ public final class Snapshot {
                 throw new IllegalArgumentException("association-class participant is not an object: "
                         + sourceStableId + " -> " + targetStableId);
             }
-            if (links.stream().anyMatch(link -> objectStableId.equals(
-                    link.associationClassObjectStableId))) {
+            if (!associationClassObjects.add(objectStableId)) {
                 throw new IllegalArgumentException("association-class object has multiple links: "
                         + objectStableId);
             }
-            links.add(new LinkDef(associationName, sourceStableId, targetStableId,
-                    sourceEndQualifiers, targetEndQualifiers, objectStableId));
-            return this;
         }
 
         public Snapshot build() {

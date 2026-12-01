@@ -4,6 +4,7 @@
         publisher="Hoang Quoc Bao" class="org.uet.dse.ocl2cypher.plugin.Main">
     <actions>
         <action label="OCL2Cypher"
+                icon="images/ocl2cypher.png"
                 class="org.uet.dse.ocl2cypher.plugin.action.ActionOpenOcl2Cypher"
                 tooltip="Open the OCL2Cypher transformation and verification tool"
                 menu="OCL2Cypher"

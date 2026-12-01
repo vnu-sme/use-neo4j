@@ -1,0 +1,21 @@
+!new RELSchema('schema1')
+!new Relation('relation1')
+!relation1.name := 'Person'
+!new RELAttribute('attribute1')
+!attribute1.name := 'id'
+!attribute1.isKey := true
+!new RELAttribute('attribute2')
+!attribute2.name := 'kd'
+!attribute2.isKey := false
+!insert (schema1, relation1) into SchemaRelations
+!insert (relation1, attribute1) into RelationAttrs
+!insert (relation1, attribute2) into RelationAttrs
+!new Relation('relation2')
+!relation2.name := 'Order'
+!insert (schema1, relation2) into SchemaRelations
+!new Relation('relation3')
+!relation3.name := 'Item'
+!new RELAttribute('attribute3')
+!attribute3.name := 'code'
+!insert (schema1, relation3) into SchemaRelations
+!insert (relation3, attribute3) into RelationAttrs

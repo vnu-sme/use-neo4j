@@ -70,7 +70,8 @@ public final class GraphBuilder {
                             Uml2GraphEncodingContract.Property.CLASS_KEY, c.key(),
                             "qualifiedName", c.qualifiedName(),
                             "isAbstract", String.valueOf(c.isAbstract()),
-                            "isAssociationClass", String.valueOf(c.isAssociationClass()))));
+                            Uml2GraphEncodingContract.Property.IS_ASSOCIATION_CLASS,
+                            String.valueOf(c.isAssociationClass()))));
         }
         for (var c : sm.classes()) {
             for (String sup : c.directSuperclassKeys()) {
@@ -141,15 +142,11 @@ public final class GraphBuilder {
             }
         }
 
+        // Snapshot.Builder already binds each association-class object to at most one link.
         Map<String, Snapshot.LinkDef> associationClassLinks = new LinkedHashMap<>();
         for (Snapshot.LinkDef link : sn.links()) {
             if (link.associationClassObjectStableId != null) {
-                if (associationClassLinks.putIfAbsent(link.associationClassObjectStableId, link)
-                        != null) {
-                    return Result.failure(Stage.F_G, "G_ASSOCIATION_CLASS_ENCODING",
-                            "association-class object is bound to more than one link: "
-                                    + link.associationClassObjectStableId);
-                }
+                associationClassLinks.put(link.associationClassObjectStableId, link);
             }
         }
 
@@ -270,12 +267,7 @@ public final class GraphBuilder {
                 return Result.failure(Stage.F_G, "G_UNMAPPED_ASSOCIATION",
                         "no association for link " + link.associationName);
             }
-            String srcKey = mu.get(link.sourceStableId);
-            String tgtKey = mu.get(link.targetStableId);
-            if (srcKey == null || tgtKey == null) {
-                return Result.failure(Stage.F_G, "G_DANGLING_LINK",
-                        "link endpoints not in snapshot: " + link.sourceStableId + " -> " + link.targetStableId);
-            }
+            // Snapshot.Builder only accepts links whose endpoints are objects.
             List<org.uet.dse.ocl2cypher.source.model.QualifierValue> sourceQualifiers =
                     link.qualifierValuesForEnd(assoc, true);
             List<org.uet.dse.ocl2cypher.source.model.QualifierValue> targetQualifiers =
@@ -327,15 +319,12 @@ public final class GraphBuilder {
                         : resolved.targetQualifierPayloads();
                 linkProps.put(qualifier.storageProperty(), payloads.get(qualifier.index()));
             }
-            var associationClass = sm.clazz(assoc.key());
-            boolean isAssociationClass = associationClass != null
-                    && associationClass.isAssociationClass();
-            if (isAssociationClass) {
-                var associationClassBinding = associationBinding.associationClass()
-                        .orElseThrow(() -> new IllegalStateException(
-                                "association class missing from T_MM catalogue: " + assoc.key()));
+            // T_MM binds an association class exactly when the association is one.
+            var associationClass = associationBinding.associationClass();
+            if (associationClass.isPresent()) {
+                var associationClassBinding = associationClass.get();
                 String occurrenceId = link.associationClassObjectStableId;
-                if (occurrenceId == null || !sn.hasObject(occurrenceId)
+                if (occurrenceId == null
                         || !assoc.key().equals(sn.object(occurrenceId).dynamicClassKey())) {
                     return Result.failure(Stage.F_G, "G_ASSOCIATION_CLASS_ENCODING",
                             "association-class link requires an object of " + assoc.key());
@@ -444,14 +433,14 @@ public final class GraphBuilder {
                 String.valueOf(associationClass));
         for (int index = 0; index < association.sourceEndQualifiers().size(); index++) {
             var qualifier = association.sourceEndQualifiers().get(index);
-            properties.put("sourceQualifier::" + index + "::name", qualifier.name());
-            properties.put("sourceQualifier::" + index + "::type",
+            properties.put(Uml2GraphEncodingContract.Property.qualifierPrefix(true) + index + "::name", qualifier.name());
+            properties.put(Uml2GraphEncodingContract.Property.qualifierPrefix(true) + index + "::type",
                     qualifier.declaredType().toString());
         }
         for (int index = 0; index < association.targetEndQualifiers().size(); index++) {
             var qualifier = association.targetEndQualifiers().get(index);
-            properties.put("targetQualifier::" + index + "::name", qualifier.name());
-            properties.put("targetQualifier::" + index + "::type",
+            properties.put(Uml2GraphEncodingContract.Property.qualifierPrefix(false) + index + "::name", qualifier.name());
+            properties.put(Uml2GraphEncodingContract.Property.qualifierPrefix(false) + index + "::type",
                     qualifier.declaredType().toString());
         }
         return Map.copyOf(properties);

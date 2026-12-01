@@ -95,8 +95,8 @@ class QOptimizerTest {
         assertEquals(1, navigationCount(optimized.expressionBody()));
         assertTrue(QValidator.validate(optimized).isEmpty(),
                 () -> QValidator.validate(optimized).toString());
-        assertEquals(NormQ.structuralKey(optimized.expressionBody()),
-                NormQ.structuralKey(QOptimizer.optimize(optimized).expressionBody()),
+        assertEquals(QKeys.structuralKey(optimized.expressionBody()),
+                QKeys.structuralKey(QOptimizer.optimize(optimized).expressionBody()),
                 "Q optimization must be idempotent");
     }
 
@@ -121,5 +121,54 @@ class QOptimizerTest {
         if (expression instanceof QNode.QExpr.Unary x) return navigationCount(x.operand);
         if (expression instanceof QNode.QExpr.Coerce x) return navigationCount(x.source);
         return 0;
+    }
+
+    @Test
+    void stringLiteralsThatImitateKeySyntaxDoNotMergeDifferentNavigations() {
+        var self = new CoreDeclaration(1, "self", CoreDeclaration.Kind.SELF, OclType.clazz("C"));
+        var source = new QNode.QExpr.Variable(S, self);
+        var condition = new QNode.QExpr.Constant(S, OclType.BOOLEAN, Boolean.TRUE);
+        String keyOfEmpty = QKeys.structuralKey(string(""));
+        String imitation = keyOfEmpty.substring(0, keyOfEmpty.length() - 1);
+        var first = new QNode.QExpr.IfExpr(S, condition, string("a"),
+                string("b)," + imitation + "z"), OclType.STRING);
+        var second = new QNode.QExpr.IfExpr(S, condition, string("a)," + imitation + "b"),
+                string("z"), OclType.STRING);
+        var left = new QNode.QExpr.NavigateOne(S, source, "A", "r", List.of(first),
+                OclType.clazz("D"));
+        var right = new QNode.QExpr.NavigateOne(S, source, "A", "r", List.of(second),
+                OclType.clazz("D"));
+        var body = new QNode.QExpr.Binary(S, CoreExpr.BinaryOp.VALUE_EQUAL, left, right,
+                OclType.BOOLEAN);
+
+        assertTrue(!QKeys.structuralKey(first).equals(QKeys.structuralKey(second)));
+        assertSame(body, QOptimizer.optimize(new QQuery(body, "C", self)).expressionBody(),
+                "different qualifiers must not be shared as one navigation");
+    }
+
+    @Test
+    void isUniqueSharesItsImagesEvenWhenTheBodyRepeatsANavigation() {
+        var self = new CoreDeclaration(1, "self", CoreDeclaration.Kind.SELF, OclType.clazz("C"));
+        var item = new CoreDeclaration(2, "i", CoreDeclaration.Kind.ITERATOR, OclType.clazz("D"));
+        CoreExpr items = new CoreExpr.Navigation(S, CoreExpr.NavKind.TO_MANY,
+                new CoreExpr.Variable(S, self), "A", "items", List.of(),
+                OclType.set(OclType.clazz("D")));
+        CoreExpr owner = new CoreExpr.Navigation(S, CoreExpr.NavKind.TO_ONE,
+                new CoreExpr.Variable(S, item), "B", "owner", List.of(), OclType.clazz("C"));
+        CoreExpr body = new CoreExpr.Binary(S, CoreExpr.BinaryOp.VALUE_EQUAL, owner, owner,
+                OclType.BOOLEAN);
+        CoreExpr unique = new CoreExpr.Iterator(S, CoreExpr.IteratorKind.IS_UNIQUE, items,
+                item, body, OclType.BOOLEAN);
+
+        var query = QCypTranslator.translate(
+                new org.uet.dse.ocl2cypher.core.CoreInvariant("inv", "C", self, unique)).value();
+        assertTrue(query.expressionBody() instanceof QNode.QExpr.Let root
+                && root.binder.name().equals("__oclIsUniqueImages"),
+                "the projected Bag must be bound once by the isUnique Let");
+        assertTrue(QValidator.validate(query).isEmpty(), () -> QValidator.validate(query).toString());
+    }
+
+    private static QNode.QExpr string(String value) {
+        return new QNode.QExpr.Constant(S, OclType.STRING, value);
     }
 }

@@ -10,21 +10,25 @@ import org.uet.dse.ocl2cypher.graph.GraphModel;
 import org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter;
 import static org.uet.dse.ocl2cypher.plugin.ui.WorkbenchStyle.*;
 
-/** An incremental view: painting and picking only visit the visible subgraph. */
+/** Vùng vẽ đồ thị mở rộng dần; chỉ vẽ và bắt chuột trên phần graph đang hiển thị. */
 final class GraphCanvas extends JPanel {
+    // Bán kính node trong tọa độ graph và số node kề tối đa mở trong một lần bấm.
     private static final int RADIUS = 44, BATCH_SIZE = 32;
     private static final String HELP = "Click node: show neighbours | Drag: move / pan | Wheel: zoom";
+    // Tên loại node và màu tương ứng theo cùng chỉ số trong mảng COLORS.
     private static final String[] ROLES = {"Class", "Attribute", "Object", "Value", "Model"};
     private static final Color[] COLORS = {
             new Color(51, 102, 204), new Color(0, 128, 128),
             new Color(204, 102, 0), new Color(128, 64, 160), MUTED
     };
 
+    /** Thông tin trình bày node: nhãn, chỉ số màu và tọa độ tâm trong graph. */
     private static final class Vertex {
         final String title;
         final int role;
         final Point2D.Double position;
 
+        /** Ánh xạ nhãn graph sang loại hiển thị và giữ vị trí tâm node. */
         Vertex(GraphModel.Node node, Point2D.Double position) {
             this.position = position;
             title = Neo4jExecutionAdapter.displayLabel(node);
@@ -35,20 +39,30 @@ final class GraphCanvas extends JPanel {
         }
     }
 
+    /** Hình học cạnh: đường cong, đầu mũi tên, góc và vị trí nhãn. */
     private record Edge(GraphModel.Relationship relationship, Shape path,
                         Point2D.Double tip, double angle, Point2D.Double caption) { }
 
+    // Các node đang hiển thị, tra theo stableKey; không chứa toàn bộ node của mô hình.
     private final Map<String, Vertex> vertices = new LinkedHashMap<>();
+    // Cạnh giữa các node đang hiện; routes lưu đường vẽ tính từ vị trí các node.
     private final List<GraphModel.Relationship> visibleEdges = new ArrayList<>();
     private final List<Edge> routes = new ArrayList<>();
+    // Mô hình đầy đủ dùng để tìm thêm node kề khi mở rộng graph.
     private GraphModel model;
+    // zoom là hệ số phóng; panX/panY là độ dịch bằng pixel so với tâm vùng vẽ.
     private double zoom = 1, panX, panY;
+    // Khóa node được chọn, đang kéo và đang nằm dưới con trỏ chuột.
     private String selectedNode, draggedNode, hoveredNode;
+    // Kéo một cạnh sẽ di chuyển cả hai node đầu mút của cạnh đó.
     private GraphModel.Relationship draggedEdge;
+    // Điểm nhấn ban đầu và điểm chuột gần nhất, đều theo tọa độ màn hình.
     private Point pressOrigin, lastPoint;
+    // Phân biệt click/kéo; đánh dấu đường vẽ đã lỗi thời; cờ hiện chú thích màu.
     private boolean dragMoved, routesDirty, legend = true;
     private String status = "";
 
+    /** Khởi tạo nền và các sự kiện chuột: chọn, mở rộng, kéo node/cạnh, di chuyển và zoom. */
     GraphCanvas() {
         setBackground(EDITOR);
         setToolTipText(HELP);
@@ -67,9 +81,11 @@ final class GraphCanvas extends JPanel {
 
             @Override public void mouseDragged(MouseEvent event) {
                 if (lastPoint == null) return;
+                // Ngưỡng 3 pixel tránh hiểu cú click có rung chuột là thao tác kéo.
                 if (!dragMoved && pressOrigin.distance(event.getPoint()) <= 3) return;
                 dragMoved = true;
                 double dx = event.getX() - lastPoint.x, dy = event.getY() - lastPoint.y;
+                // Chia độ dịch pixel cho zoom để chuyển sang độ dịch trong graph.
                 if (draggedNode != null) moveNode(draggedNode, dx / zoom, dy / zoom);
                 else if (draggedEdge != null) {
                     moveNode(draggedEdge.sourceKey(), dx / zoom, dy / zoom);
@@ -119,11 +135,13 @@ final class GraphCanvas extends JPanel {
         addMouseWheelListener(mouse);
     }
 
+    /** Thay mô hình graph và đưa vùng vẽ về tổng quan các lớp. */
     void setGraph(GraphModel graph) {
         model = graph;
         resetToSchema();
     }
 
+    /** Xóa phần đã mở rộng, bố trí các node lớp trên lưới rồi căn vừa khung. */
     void resetToSchema() {
         vertices.clear();
         selectedNode = draggedNode = hoveredNode = null;
@@ -142,9 +160,10 @@ final class GraphCanvas extends JPanel {
         if (getWidth() <= 1) SwingUtilities.invokeLater(this::fit);
     }
 
+    /** Mở thêm tối đa BATCH_SIZE node kề chưa hiển thị khi người dùng bấm một node. */
     private void expandNode(String key) {
         List<String> neighbours = new ArrayList<>(hiddenNeighbourKeys(model, key, vertices.keySet()));
-        // Show schema declarations before potentially thousands of instance nodes.
+        // Ưu tiên khai báo schema trước số lượng lớn đối tượng trong snapshot.
         neighbours.sort(Comparator.comparing((String neighbour) ->
                 model.node(neighbour).projection() != GraphModel.Projection.SCHEMA).thenComparing(neighbour -> neighbour));
         int count = Math.min(BATCH_SIZE, neighbours.size());
@@ -160,6 +179,7 @@ final class GraphCanvas extends JPanel {
         repaint();
     }
 
+    /** Tìm vị trí quanh node trung tâm theo các vòng, tăng bán kính để tránh chồng node. */
     private Point2D.Double expansionPosition(Point2D.Double centre, int index) {
         double angle = -Math.PI / 2 + Math.PI * 2 * (index % 8) / 8;
         double radius = 230 + index / 8 * 170;
@@ -175,6 +195,7 @@ final class GraphCanvas extends JPanel {
         return candidate;
     }
 
+    /** Chỉ giữ cạnh có cả hai đầu đang hiển thị và đánh dấu cần tính lại đường vẽ. */
     private void refreshVisibleEdges() {
         visibleEdges.clear();
         if (model != null) for (GraphModel.Relationship edge : model.relationships()) {
@@ -183,16 +204,19 @@ final class GraphCanvas extends JPanel {
         routesDirty = true;
     }
 
+    /** Cập nhật số node/cạnh hiển thị và mô tả hỗ trợ khả năng truy cập. */
     private void updateStatus(String message) {
         status = vertices.size() + " / " + (model == null ? 0 : model.nodes().size())
                 + " nodes | " + visibleEdges.size() + " edges | " + message;
         getAccessibleContext().setAccessibleDescription(status);
     }
 
+    /** Phóng to hoặc thu nhỏ quanh tâm vùng vẽ theo hệ số truyền vào. */
     void zoomBy(double factor) {
         zoomAt(new Point(getWidth() / 2, getHeight() / 2), factor);
     }
 
+    /** Đổi mức zoom nhưng giữ điểm graph dưới vị trí chuột không bị xê dịch trên màn hình. */
     private void zoomAt(Point anchor, double factor) {
         Point2D.Double world = screenToWorld(anchor);
         zoom = Math.max(.08, Math.min(3, zoom * factor));
@@ -201,6 +225,7 @@ final class GraphCanvas extends JPanel {
         repaint();
     }
 
+    /** Tính khung bao node/cạnh và điều chỉnh zoom, độ dịch để đồ thị vừa vùng xem. */
     void fit() {
         Rectangle2D bounds = null;
         for (Vertex vertex : vertices.values()) {
@@ -222,11 +247,13 @@ final class GraphCanvas extends JPanel {
         repaint();
     }
 
+    /** Bật hoặc tắt bảng chú thích màu của các loại node. */
     void toggleLegend() {
         legend = !legend;
         repaint();
     }
 
+    /** Hiển thị nhãn và loại node/cạnh dưới chuột, hoặc hướng dẫn thao tác chung. */
     @Override public String getToolTipText(MouseEvent event) {
         Point2D.Double world = screenToWorld(event.getPoint());
         String key = findNode(world);
@@ -238,6 +265,7 @@ final class GraphCanvas extends JPanel {
         return edge == null ? HELP : edge.physicalType() + ": " + edge.sourceKey() + " -> " + edge.targetKey();
     }
 
+    /** Vẽ graph trong hệ tọa độ đã zoom/dịch, rồi vẽ chú thích bằng tọa độ màn hình. */
     @Override protected void paintComponent(Graphics graphics) {
         super.paintComponent(graphics);
         Graphics2D g = (Graphics2D) graphics.create();
@@ -259,6 +287,7 @@ final class GraphCanvas extends JPanel {
         g.dispose();
     }
 
+    /** Vẽ node hình tròn, nhãn và vùng nhấn mạnh cho node được chọn hoặc rê chuột tới. */
     private void paintNodes(Graphics2D g) {
         for (Map.Entry<String, Vertex> entry : vertices.entrySet()) {
             Vertex vertex = entry.getValue();
@@ -286,6 +315,7 @@ final class GraphCanvas extends JPanel {
         }
     }
 
+    /** Vẽ đường nối, mũi tên và nhãn cạnh; ẩn bớt nhãn khi thu nhỏ hoặc có nhiều cạnh. */
     private void paintEdges(Graphics2D g) {
         refreshRoutes();
         for (Edge edge : routes) {
@@ -313,7 +343,7 @@ final class GraphCanvas extends JPanel {
         }
     }
 
-    /** Rebuild curves only when a node moves or visibility changes. */
+    /** Tính lại đường cong khi node di chuyển hoặc tập hiển thị thay đổi; tách các cạnh song song. */
     private void refreshRoutes() {
         if (!routesDirty) return;
         routes.clear();
@@ -328,6 +358,7 @@ final class GraphCanvas extends JPanel {
             Point2D.Double source = vertices.get(edge.sourceKey()).position, target = vertices.get(edge.targetKey()).position;
             Point2D.Double control, start, tip, caption;
             Shape path;
+            // Cạnh tự nối dùng đường cong vòng; cạnh giữa hai node được uốn lệch nhau.
             if (source == target) {
                 start = new Point2D.Double(source.x - RADIUS * .7, source.y + RADIUS * .7);
                 tip = new Point2D.Double(start.x, source.y - RADIUS * .7);
@@ -351,6 +382,7 @@ final class GraphCanvas extends JPanel {
         routesDirty = false;
     }
 
+    /** Vẽ chú thích màu, trạng thái và hướng dẫn cố định trên màn hình, không chịu phép zoom. */
     private void paintOverlay(Graphics2D g) {
         g.setFont(getFont().deriveFont(11f));
         if (legend) {
@@ -371,11 +403,12 @@ final class GraphCanvas extends JPanel {
         g.drawString(elide(g, HELP, getWidth() - 24), 12, getHeight() - 10);
     }
 
-    /** Light fill derived from the role colour, so black captions stay readable. */
+    /** Pha màu node với màu trắng để nhãn chữ đen vẫn dễ đọc. */
     private static Color tint(Color c) {
         return new Color(255 - (255 - c.getRed()) / 4, 255 - (255 - c.getGreen()) / 4, 255 - (255 - c.getBlue()) / 4);
     }
 
+    /** Rút gọn nhãn bằng dấu ba chấm nếu chiều rộng văn bản vượt không gian cho phép. */
     private static String elide(Graphics2D g, String text, int width) {
         if (g.getFontMetrics().stringWidth(text) <= width) return text;
         int end = text.length();
@@ -383,20 +416,24 @@ final class GraphCanvas extends JPanel {
         return text.substring(0, end) + "\u2026";
     }
 
+    /** Trả hình chữ nhật bao node có tâm tại vị trí trong hệ tọa độ graph. */
     private static Rectangle2D cardBounds(Point2D point) {
         return new Rectangle2D.Double(point.getX() - RADIUS, point.getY() - RADIUS, 2 * RADIUS, 2 * RADIUS);
     }
 
+    /** Tìm điểm trên chu vi node theo hướng cho trước để đường nối không xuyên tâm node. */
     private static Point2D.Double boundary(Point2D.Double centre, Point2D.Double toward) {
         double dx = toward.x - centre.x, dy = toward.y - centre.y;
         double length = Math.max(1e-6, Math.hypot(dx, dy));
         return new Point2D.Double(centre.x + dx / length * RADIUS, centre.y + dy / length * RADIUS);
     }
 
+    /** Đổi tọa độ chuột trên màn hình sang tọa độ graph bằng cách đảo phép dịch và zoom. */
     private Point2D.Double screenToWorld(Point point) {
         return new Point2D.Double((point.x - getWidth() / 2.0 - panX) / zoom, (point.y - getHeight() / 2.0 - panY) / zoom);
     }
 
+    /** Tìm khóa node chứa điểm trong hệ tọa độ graph, trả null nếu không trúng node. */
     private String findNode(Point2D point) {
         for (Map.Entry<String, Vertex> entry : vertices.entrySet()) {
             if (entry.getValue().position.distance(point) <= RADIUS) return entry.getKey();
@@ -404,6 +441,7 @@ final class GraphCanvas extends JPanel {
         return null;
     }
 
+    /** Tìm cạnh gần điểm chuột, với vùng bắt chuột có độ rộng quy đổi theo mức zoom. */
     private GraphModel.Relationship findEdge(Point2D point) {
         refreshRoutes();
         for (Edge edge : routes) {
@@ -412,12 +450,14 @@ final class GraphCanvas extends JPanel {
         return null;
     }
 
+    /** Dịch vị trí node trong hệ tọa độ graph và yêu cầu tính lại đường nối. */
     private void moveNode(String key, double dx, double dy) {
         Point2D.Double position = vertices.get(key).position;
         position.setLocation(position.x + dx, position.y + dy);
         routesDirty = true;
     }
 
+    /** Lấy khóa các node lớp thuộc schema, sắp xếp ổn định cho tổng quan ban đầu. */
     static Set<String> initialSchemaNodeKeys(GraphModel model) {
         Set<String> keys = new LinkedHashSet<>();
         if (model != null) model.nodes().stream()
@@ -426,6 +466,7 @@ final class GraphCanvas extends JPanel {
         return keys;
     }
 
+    /** Lấy các node kề theo cả hai chiều, loại node đang hiển thị và loại trùng. */
     static List<String> hiddenNeighbourKeys(GraphModel model, String nodeKey, Set<String> visibleNodeKeys) {
         if (model == null || nodeKey == null || visibleNodeKeys == null) return List.of();
         Set<String> neighbours = new TreeSet<>();

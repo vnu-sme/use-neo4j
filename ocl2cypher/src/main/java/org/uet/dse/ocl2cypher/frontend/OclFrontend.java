@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.uet.dse.ocl2cypher.diagnostics.Result;
+import org.uet.dse.ocl2cypher.diagnostics.DiagnosticException;
 import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
@@ -55,7 +56,7 @@ final class OclFrontend {
                 docs.add(parseDocumentEntry());
             }
             return Result.success(docs);
-        } catch (FrontendError e) {
+        } catch (DiagnosticException e) {
             return Result.failure(e.diagnostic());
         }
     }

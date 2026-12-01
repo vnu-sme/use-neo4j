@@ -59,9 +59,9 @@ public final class GraphEncodingValidator {
             Result<Witness> common = validateElement(
                     graph.modelKey(), node.stableKey(), node.modelKey(), node.properties());
             if (common != null) return common;
-            GraphKey.Decoded decoded;
+            GraphKeyDecoder.Decoded decoded;
             try {
-                decoded = GraphKey.requireCanonical(node.stableKey(), graph.modelKey());
+                decoded = GraphKeyDecoder.requireCanonical(node.stableKey(), graph.modelKey());
             } catch (IllegalArgumentException error) {
                 return failure("G_KEY_CONTRACT", error.getMessage());
             }
@@ -118,9 +118,9 @@ public final class GraphEncodingValidator {
                 return failure("G_RELATIONSHIP_CONTRACT", "unregistered physical type "
                         + relationship.physicalType());
             }
-            GraphKey.Decoded decoded;
+            GraphKeyDecoder.Decoded decoded;
             try {
-                decoded = GraphKey.requireCanonical(
+                decoded = GraphKeyDecoder.requireCanonical(
                         relationship.stableKey(), graph.modelKey());
             } catch (IllegalArgumentException error) {
                 return failure("G_KEY_CONTRACT", error.getMessage());
@@ -250,7 +250,7 @@ public final class GraphEncodingValidator {
     }
 
     private static Result<Witness> validateNodeIdentity(
-            GraphModel.Node node, GraphKey.Decoded decoded) {
+            GraphModel.Node node, GraphKeyDecoder.Decoded decoded) {
         String logicalIdentity = switch (decoded.kind()) {
             case MODEL -> node.modelKey();
             case CLASS -> node.properties().get(Property.CLASS_KEY);

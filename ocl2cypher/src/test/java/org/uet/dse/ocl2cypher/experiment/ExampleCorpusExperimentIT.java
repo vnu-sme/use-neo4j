@@ -2,6 +2,14 @@ package org.uet.dse.ocl2cypher.experiment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.uet.dse.ocl2cypher.execution.Neo4jTestSupport.env;
+import static org.uet.dse.ocl2cypher.execution.Neo4jTestSupport.requiredEnv;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.MODEL_DECLARATION;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.csv;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.fileName;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.json;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.safeMessage;
+import static org.uet.dse.ocl2cypher.support.ExperimentIO.writeCsv;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -35,6 +43,9 @@ import org.uet.dse.ocl2cypher.input.SourceInvariant;
 import org.uet.dse.ocl2cypher.input.UseSoilInput;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
 import org.uet.dse.ocl2cypher.qcyp.QValidator;
+import org.uet.dse.ocl2cypher.support.ExperimentIO;
+import org.uet.dse.ocl2cypher.support.ExperimentIO.CsvRow;
+import org.uet.dse.ocl2cypher.support.ExperimentIO.PreparedInput;
 
 /**
  * Reproducible finite experiment over the USE/SOIL subjects in {@code example}.
@@ -48,8 +59,6 @@ import org.uet.dse.ocl2cypher.qcyp.QValidator;
 final class ExampleCorpusExperimentIT {
     private static final Path EXAMPLES = Path.of("..", "example")
             .toAbsolutePath().normalize();
-    private static final Pattern MODEL_DECLARATION = Pattern.compile(
-            "(?m)^(\\s*model\\s+)[A-Za-z_][A-Za-z0-9_]*\\s*$");
 
     private static final List<Subject> BASE_SUBJECTS = List.of(
             subject("shop", "shop-use-soil/shop.use", "shop-use-soil/shop.soil",
@@ -502,14 +511,6 @@ final class ExampleCorpusExperimentIT {
                 StandardCharsets.UTF_8);
     }
 
-    private static <T extends CsvRow> void writeCsv(Path path, String header,
-            List<T> rows) throws Exception {
-        List<String> lines = new ArrayList<>();
-        lines.add(header);
-        rows.stream().map(CsvRow::csv).forEach(lines::add);
-        Files.write(path, lines, StandardCharsets.UTF_8);
-    }
-
     private static List<String[]> snapshotRows() throws Exception {
         List<String> lines = Files.readAllLines(EXAMPLES.resolve("snapshot-manifest.tsv"),
                 StandardCharsets.UTF_8);
@@ -587,50 +588,12 @@ final class ExampleCorpusExperimentIT {
         return values.stream().sorted().collect(Collectors.joining("|"));
     }
 
-    private static String fileName(String value) {
-        return value.replaceAll("[^A-Za-z0-9._-]", "_");
-    }
-
-    private static String env(String key, String fallback) {
-        String value = System.getenv(key);
-        return value == null || value.isBlank() ? fallback : value;
-    }
-
-    private static String requiredEnv(String key) {
-        String value = env(key, null);
-        if (value == null) throw new IllegalStateException("live experiment requires " + key);
-        return value;
-    }
-
-    private static String safeMessage(Exception error) {
-        String message = error.getMessage();
-        return message == null ? error.getClass().getName() : message.replaceAll("[\\r\\n]+", " ");
-    }
-
-    private static String json(String text) {
-        return text.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
-
-    private static String csv(Object... values) {
-        return java.util.Arrays.stream(values).map(value -> {
-            String text = String.valueOf(value == null ? "" : value);
-            return "\"" + text.replace("\"", "\"\"") + "\"";
-        }).collect(Collectors.joining(","));
-    }
-
-    private sealed interface CsvRow permits SubjectRow, InvariantRow, BoundaryRow {
-        String csv();
-    }
-
     private record Subject(String id, String profile, Path useFile, Path soilFile, Path oclFile,
                            Path expectedCsv, int expectedInvariants) {
     }
 
     private record Boundary(String id, String useRelative, String soilRelative,
                             String messageFragment) {
-    }
-
-    private record PreparedInput(Path useFile, Path soilFile) {
     }
 
     private record SubjectRow(String subject, String modelKey, String status,
@@ -647,7 +610,7 @@ final class ExampleCorpusExperimentIT {
         }
 
         @Override public String csv() {
-            return ExampleCorpusExperimentIT.csv(subject, modelKey, status,
+            return ExperimentIO.csv(subject, modelKey, status,
                     expectedInvariants, admittedInvariants, matchedInvariants,
                     useObjectEvaluations, classes, attributes, associations, objects,
                     links, graphNodes, graphRelationships, totalNanos, diagnostic);
@@ -689,7 +652,7 @@ final class ExampleCorpusExperimentIT {
         }
 
         @Override public String csv() {
-            return ExampleCorpusExperimentIT.csv(subject, invariant, compileStatus,
+            return ExperimentIO.csv(subject, invariant, compileStatus,
                     useIds, qIds, neo4jIds, reviewedCsvStatus, localAgreement,
                     liveStatus, queryCharacters, compileNanos, qEvaluationNanos,
                     neo4jExecutionNanos, diagnostic);
@@ -703,7 +666,7 @@ final class ExampleCorpusExperimentIT {
         }
 
         @Override public String csv() {
-            return ExampleCorpusExperimentIT.csv(boundary, status,
+            return ExperimentIO.csv(boundary, status,
                     diagnosticCode, diagnosticMessage);
         }
     }

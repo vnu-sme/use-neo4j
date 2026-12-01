@@ -14,8 +14,9 @@ import org.uet.dse.ocl2cypher.execution.UseEvaluationAdapter;
 /** Independent USE evaluations for the ER2REL worked case study. */
 class Er2RelUseOracleTest {
 
-    private static final Path FIXTURES = Path.of("..", "research", "Case Study",
-            "ER2REL", "use-oracle");
+    private static Path fixtures() {
+        return LibraryCorpus.corpusDir().resolve("ER2REL").resolve("use-oracle");
+    }
     private static final String INVARIANT = "Relation::REL_K";
     private static final String OCL =
             "context Relation inv REL_K: self.attrs->exists(a | a.isKey)";
@@ -37,13 +38,13 @@ class Er2RelUseOracleTest {
     }
 
     private static UseEvaluationAdapter.Result evaluate(String soil) throws Exception {
-        return UseEvaluationAdapter.evaluate(FIXTURES.resolve("REL.use"),
-                FIXTURES.resolve("REL_K.ocl"), FIXTURES.resolve(soil));
+        return UseEvaluationAdapter.evaluate(fixtures().resolve("REL.use"),
+                fixtures().resolve("REL_K.ocl"), fixtures().resolve(soil));
     }
 
     private static Set<String> core(String soil) {
-        var loaded = UseSoilInput.load(FIXTURES.resolve("REL.use"),
-                FIXTURES.resolve(soil), FIXTURES.resolve("REL_K.ocl"));
+        var loaded = UseSoilInput.load(fixtures().resolve("REL.use"),
+                fixtures().resolve(soil), fixtures().resolve("REL_K.ocl"));
         if (loaded.isFailure()) {
             throw new AssertionError(loaded.diagnostics().toString());
         }

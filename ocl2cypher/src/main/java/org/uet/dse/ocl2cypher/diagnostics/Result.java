@@ -59,10 +59,6 @@ public sealed interface Result<T> permits Result.Success, Result.Failure {
         throw new IllegalStateException("Result is a Failure: " + primaryDiagnostic());
     }
 
-    default boolean hasValue() {
-        return isSuccess();
-    }
-
     @SuppressWarnings("unchecked")
     default <U> Result<U> bind(java.util.function.Function<? super T, ? extends Result<U>> next) {
         if (this instanceof Success<T> s) {

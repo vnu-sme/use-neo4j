@@ -150,7 +150,7 @@ final class TaggedCarrierDecoder {
     private static void requireUniqueSetItems(List<OclValue> items, String message) {
         for (int i = 0; i < items.size(); i++) {
             for (int j = i + 1; j < items.size(); j++) {
-                if (OclEquality.equal(items.get(i), items.get(j)) == OclEquality.BoolKind.TRUE) {
+                if (items.get(i).equals(items.get(j))) {
                     throw new IllegalArgumentException(message);
                 }
             }

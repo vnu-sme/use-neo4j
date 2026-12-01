@@ -6,10 +6,12 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.uet.dse.ocl2cypher.runtime.OclEquality.BoolKind.FALSE;
-import static org.uet.dse.ocl2cypher.runtime.OclEquality.BoolKind.TRUE;
 
-/** Executable refinement checks for F-3a--d on well-typed runtime values. */
+/**
+ * Executable refinement checks for F-3a--d on well-typed runtime values: total
+ * OCL equality is {@link OclValue#equals}, and hashCode agrees with it so that
+ * Set/Bag values can rely on hashing.
+ */
 class OclEqualityContractTest {
 
     @Test
@@ -31,7 +33,7 @@ class OclEqualityContractTest {
         OclValue halfDecimal = real("0.5");
         OclValue halfRational = new OclValue.RealValue(
                 new ExactReal(BigInteger.valueOf(2), BigInteger.valueOf(4)));
-        assertEquals(TRUE, OclEquality.equal(halfDecimal, halfRational));
+        assertEquals(halfDecimal, halfRational);
         assertEquals(halfDecimal, halfRational);
     }
 
@@ -47,11 +49,11 @@ class OclEqualityContractTest {
         OclValue withElementBottom = new OclValue.SetValue(type, List.of(elementBottom));
         OclValue wholeBottom = bottom(type);
 
-        assertEquals(TRUE, OclEquality.equal(reordered, canonical));
+        assertEquals(reordered, canonical);
         assertEquals(2, ((OclValue.SetValue) canonical).size());
-        assertEquals(FALSE, OclEquality.equal(empty, withElementBottom));
-        assertEquals(FALSE, OclEquality.equal(empty, wholeBottom));
-        assertEquals(FALSE, OclEquality.equal(withElementBottom, wholeBottom));
+        assertNotEquals(empty, withElementBottom);
+        assertNotEquals(empty, wholeBottom);
+        assertNotEquals(withElementBottom, wholeBottom);
         assertEquivalence(List.of(empty, reordered, canonical, withElementBottom, wholeBottom));
     }
 
@@ -69,24 +71,23 @@ class OclEqualityContractTest {
         OclValue oneBottom = new OclValue.BagValue(type, List.of(elementBottom));
         OclValue wholeBottom = bottom(type);
 
-        assertEquals(TRUE, OclEquality.equal(a, permutation));
-        assertEquals(FALSE, OclEquality.equal(a, fewer));
-        assertEquals(FALSE, OclEquality.equal(twoBottoms, oneBottom));
-        assertEquals(FALSE, OclEquality.equal(oneBottom, wholeBottom));
+        assertEquals(a, permutation);
+        assertNotEquals(a, fewer);
+        assertNotEquals(twoBottoms, oneBottom);
+        assertNotEquals(oneBottom, wholeBottom);
         assertEquivalence(List.of(a, permutation, fewer, twoBottoms, oneBottom, wholeBottom));
     }
 
     private static void assertEquivalence(List<OclValue> values) {
         for (OclValue a : values) {
-            assertEquals(TRUE, OclEquality.equal(a, a), "reflexivity: " + a);
+            assertTrue(a.equals(a), "reflexivity: " + a);
             for (OclValue b : values) {
-                OclEquality.BoolKind ab = OclEquality.equal(a, b);
-                assertNotEquals(OclEquality.BoolKind.BOTTOM, ab, "totality");
-                assertEquals(ab, OclEquality.equal(b, a), "symmetry: " + a + ", " + b);
+                boolean ab = a.equals(b);
+                assertEquals(ab, b.equals(a), "symmetry: " + a + ", " + b);
+                if (ab) assertEquals(a.hashCode(), b.hashCode(), "hashCode: " + a + ", " + b);
                 for (OclValue c : values) {
-                    if (ab == TRUE && OclEquality.equal(b, c) == TRUE) {
-                        assertEquals(TRUE, OclEquality.equal(a, c),
-                                "transitivity: " + a + ", " + b + ", " + c);
+                    if (ab && b.equals(c)) {
+                        assertTrue(a.equals(c), "transitivity: " + a + ", " + b + ", " + c);
                     }
                 }
             }

@@ -38,21 +38,17 @@ final class ScalarRealization {
             case SET_UNION -> realizeSetBinary(b, left, right, true);
             case SET_INTERSECTION -> realizeSetBinary(b, left, right, false);
             case BOOLEAN_AND, BOOLEAN_OR, BOOLEAN_XOR, BOOLEAN_IMPLIES -> boolean3(b, left, right);
-            default -> throw new RealizeError("R_UNCOVERED_CONSTRUCTOR",
-                    "binary " + b.operator + " is future work");
         });
     }
 
     private CypherExpr arithmetic(QNode.QExpr.Binary b, CypherExpr l, CypherExpr r) {
-        CypherExpr anyBottom = new BinaryExpr(BinaryOp.OR, isBottom(l), isBottom(r));
+        CypherExpr anyBottom = anyBottom(l, r);
         BinaryOp op = switch (b.operator) {
             case NUMERIC_ADD -> BinaryOp.ADD;
             case NUMERIC_SUBTRACT -> BinaryOp.SUBTRACT;
             default -> BinaryOp.MULTIPLY;
         };
-        return new CaseExpr(List.of(
-                new WhenThen(anyBottom, CypherArtifacts.bottomLiteral(b.type))),
-                CypherArtifacts.taggedScalar(b.type, new BinaryExpr(op, payload(l), payload(r))));
+        return guarded(anyBottom, b.type, new BinaryExpr(op, payload(l), payload(r)));
     }
 
     private CypherExpr numericDivision(QNode.QExpr.Binary b, CypherExpr l, CypherExpr r,
@@ -69,10 +65,7 @@ final class ScalarRealization {
             // Preserve the compact constant form for closed expressions.  A
             // snapshot-domain certificate also permits native dynamic div/mod.
             if (certificate.lower().equals(certificate.upper())) {
-                return new CaseExpr(List.of(new WhenThen(invalid,
-                        CypherArtifacts.bottomLiteral(b.type))),
-                        CypherArtifacts.taggedScalar(b.type,
-                                new IntegerLiteral(certificate.lower())));
+                return guarded(invalid, b.type, new IntegerLiteral(certificate.lower()));
             }
         }
         BinaryOp op = switch (b.operator) {
@@ -89,31 +82,24 @@ final class ScalarRealization {
         if (b.operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.INTEGER_DIVIDE) {
             quotient = new FunctionCall("toInteger", false, List.of(quotient));
         }
-        return new CaseExpr(List.of(
-                new WhenThen(invalid, CypherArtifacts.bottomLiteral(b.type))),
-                CypherArtifacts.taggedScalar(b.type,
-                        quotient));
+        return guarded(invalid, b.type, quotient);
     }
 
     private CypherExpr numericExtremum(QNode.QExpr.Binary b, CypherExpr l, CypherExpr r) {
-        CypherExpr invalid = new BinaryExpr(BinaryOp.OR, isBottom(l), isBottom(r));
+        CypherExpr invalid = anyBottom(l, r);
         boolean max = b.operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.NUMERIC_MAX;
         CypherExpr chooseLeft = new BinaryExpr(max ? BinaryOp.GREATER_THAN_OR_EQUAL
                 : BinaryOp.LESS_THAN_OR_EQUAL, payload(l), payload(r));
         CypherExpr chosen = new CaseExpr(List.of(
                 new WhenThen(chooseLeft, payload(l))), payload(r));
-        return new CaseExpr(List.of(new WhenThen(invalid,
-                        CypherArtifacts.bottomLiteral(b.type))),
-                CypherArtifacts.taggedScalar(b.type, chosen));
+        return guarded(invalid, b.type, chosen);
     }
 
     CypherExpr collectionCount(QNode.QExpr.Binary b, CypherExpr source,
                                        CypherExpr element) {
         CypherExpr items = new PropertyAccess(source, CypherArtifacts.OCL_ITEMS);
         CypherExpr count = countAtomic(items, element);
-        return new CaseExpr(List.of(new WhenThen(isBottom(source),
-                        CypherArtifacts.bottomLiteral(b.type))),
-                CypherArtifacts.taggedScalar(b.type, count));
+        return guarded(isBottom(source), b.type, count);
     }
 
     CypherExpr realizeMembershipAll(CypherExpr left, CypherExpr right,
@@ -125,10 +111,8 @@ final class ScalarRealization {
         CypherExpr predicate = excludeAll ? new UnaryExpr(UnaryOp.NOT, contained) : contained;
         CypherExpr quantified = new QuantifiedPredicateExpression(QuantifierKind.ALL,
                 sought, rightItems, predicate);
-        CypherExpr anyBottom = new BinaryExpr(BinaryOp.OR, isBottom(left), isBottom(right));
-        return new CaseExpr(List.of(
-                new WhenThen(anyBottom, CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                CypherArtifacts.taggedScalar(OclType.BOOLEAN, quantified));
+        CypherExpr anyBottom = anyBottom(left, right);
+        return guarded(anyBottom, OclType.BOOLEAN, quantified);
     }
 
     CypherExpr realizeSetBinary(QNode.QExpr.Binary operation, CypherExpr left,
@@ -145,13 +129,12 @@ final class ScalarRealization {
                     containsAtomic(rightItems, new VariableExpr(member)), null);
             items = distinctAtomicItems(filtered);
         }
-        CypherExpr wholeBottom = new BinaryExpr(BinaryOp.OR,
-                isBottom(left), isBottom(right));
+        CypherExpr wholeBottom = anyBottom(left, right);
         return CypherArtifacts.collectionTag(operation.type, items, wholeBottom);
     }
 
     private CypherExpr strictCompare(QNode.QExpr.Binary b, CypherExpr l, CypherExpr r) {
-        CypherExpr anyBottom = new BinaryExpr(BinaryOp.OR, isBottom(l), isBottom(r));
+        CypherExpr anyBottom = anyBottom(l, r);
         BinaryOp op = switch (b.operator) {
             case GREATER_THAN -> BinaryOp.GREATER_THAN;
             case GREATER_THAN_OR_EQUAL -> BinaryOp.GREATER_THAN_OR_EQUAL;
@@ -159,9 +142,7 @@ final class ScalarRealization {
             default -> BinaryOp.LESS_THAN_OR_EQUAL;
         };
         CypherExpr cmp = new BinaryExpr(op, payload(l), payload(r));
-        return new CaseExpr(List.of(
-                new WhenThen(anyBottom, CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                CypherArtifacts.taggedScalar(OclType.BOOLEAN, cmp));
+        return guarded(anyBottom, OclType.BOOLEAN, cmp);
     }
 
     private CypherExpr totalEqual(CypherExpr l, CypherExpr r, OclType operandType,
@@ -258,7 +239,7 @@ final class ScalarRealization {
                 CypherExpr lFalse = isDefinedBoolean(l, false);
                 CypherExpr rFalse = isDefinedBoolean(r, false);
                 CypherExpr anyFalse = new BinaryExpr(BinaryOp.OR, lFalse, rFalse);
-                CypherExpr anyB = new BinaryExpr(BinaryOp.OR, isBottom(l), isBottom(r));
+                CypherExpr anyB = anyBottom(l, r);
                 yield new CaseExpr(List.of(
                         new WhenThen(anyFalse, CypherArtifacts.taggedScalar(OclType.BOOLEAN,
                                 new BooleanLiteral(false))),
@@ -273,18 +254,16 @@ final class ScalarRealization {
                 yield new CaseExpr(List.of(
                         new WhenThen(anyTrue, CypherArtifacts.taggedScalar(OclType.BOOLEAN,
                                 new BooleanLiteral(true))),
-                        new WhenThen(new BinaryExpr(BinaryOp.OR, isBottom(l), isBottom(r)),
+                        new WhenThen(anyBottom(l, r),
                                 CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
                         CypherArtifacts.taggedScalar(OclType.BOOLEAN,
                                 new BinaryExpr(BinaryOp.OR, payload(l), payload(r))));
             }
             case BOOLEAN_XOR -> {
                 // xor bottom => bottom (XOR_B table)
-                CypherExpr anyB = new BinaryExpr(BinaryOp.OR, isBottom(l), isBottom(r));
+                CypherExpr anyB = anyBottom(l, r);
                 CypherExpr pxor = new BinaryExpr(BinaryOp.XOR, payload(l), payload(r));
-                yield new CaseExpr(List.of(
-                        new WhenThen(anyB, CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                        CypherArtifacts.taggedScalar(OclType.BOOLEAN, pxor));
+                yield guarded(anyB, OclType.BOOLEAN, pxor);
             }
             case BOOLEAN_IMPLIES -> {
                 CypherExpr decisive = or(isDefinedBoolean(l, false), isDefinedBoolean(r, true));
@@ -310,9 +289,7 @@ final class ScalarRealization {
             case COLLECTION_SIZE -> {
                 CypherExpr items = new PropertyAccess(op, CypherArtifacts.OCL_ITEMS);
                 CypherExpr sz = new FunctionCall("size", false, List.of(items));
-                yield new CaseExpr(List.of(
-                        new WhenThen(isBottom(op), CypherArtifacts.bottomLiteral(OclType.INTEGER))),
-                        CypherArtifacts.taggedScalar(OclType.INTEGER, sz));
+                yield guarded(isBottom(op), OclType.INTEGER, sz);
             }
             case COLLECTION_IS_EMPTY, COLLECTION_NOT_EMPTY -> {
                 CypherExpr items = new PropertyAccess(op, CypherArtifacts.OCL_ITEMS);
@@ -324,9 +301,7 @@ final class ScalarRealization {
                         : new BinaryExpr(BinaryOp.GREATER_THAN,
                                 new FunctionCall("size", false, List.of(items)),
                                 new IntegerLiteral(java.math.BigInteger.ZERO));
-                yield new CaseExpr(List.of(
-                        new WhenThen(isBottom(op), CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                        CypherArtifacts.taggedScalar(OclType.BOOLEAN, cond));
+                yield guarded(isBottom(op), OclType.BOOLEAN, cond);
             }
             case COLLECTION_SUM -> {
                 // sum of Items(op); each item is a tagged numeric map
@@ -346,46 +321,27 @@ final class ScalarRealization {
                         new VariableExpr(acc),
                         new PropertyAccess(new VariableExpr(x), CypherArtifacts.OCL_VALUE));
                 CypherExpr sum = new ReduceExpr(acc, initial, x, items, step);
-                yield new CaseExpr(List.of(
-                        new WhenThen(new BinaryExpr(BinaryOp.OR, isBottom(op), anyBottom),
-                                CypherArtifacts.bottomLiteral(u.type))),
-                        CypherArtifacts.taggedScalar(u.type, sum));
+                yield guarded(new BinaryExpr(BinaryOp.OR, isBottom(op), anyBottom), u.type, sum);
             }
             case BOOLEAN_NOT -> {
                 CypherExpr payload = payload(op);
                 CypherExpr neg = new UnaryExpr(UnaryOp.NOT, payload);
-                yield new CaseExpr(List.of(
-                        new WhenThen(isBottom(op), CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
-                        CypherArtifacts.taggedScalar(OclType.BOOLEAN, neg));
+                yield guarded(isBottom(op), OclType.BOOLEAN, neg);
             }
-            case NUMERIC_NEGATE -> new CaseExpr(List.of(
-                    new WhenThen(isBottom(op), CypherArtifacts.bottomLiteral(u.type))),
-                    CypherArtifacts.taggedScalar(u.type,
-                            new UnaryExpr(UnaryOp.NEGATE, payload(op))));
-            case NUMERIC_ABS -> new CaseExpr(List.of(
-                    new WhenThen(isBottom(op), CypherArtifacts.bottomLiteral(u.type))),
-                    CypherArtifacts.taggedScalar(u.type,
-                            new FunctionCall("abs", false, List.of(payload(op)))));
+            case NUMERIC_NEGATE -> guarded(isBottom(op), u.type, new UnaryExpr(UnaryOp.NEGATE, payload(op)));
+            case NUMERIC_ABS -> guarded(isBottom(op), u.type, new FunctionCall("abs", false, List.of(payload(op))));
             case REAL_FLOOR -> {
                 CypherExpr floored = new FunctionCall("toInteger", false, List.of(
                         new FunctionCall("floor", false, List.of(payload(op)))));
-                yield new CaseExpr(List.of(
-                        new WhenThen(isBottom(op),
-                                CypherArtifacts.bottomLiteral(OclType.INTEGER))),
-                        CypherArtifacts.taggedScalar(OclType.INTEGER, floored));
+                yield guarded(isBottom(op), OclType.INTEGER, floored);
             }
             case REAL_ROUND -> {
                 CypherExpr shifted = new BinaryExpr(BinaryOp.ADD, payload(op),
                         new FloatLiteral(new java.math.BigDecimal("0.5")));
                 CypherExpr rounded = new FunctionCall("toInteger", false, List.of(
                         new FunctionCall("floor", false, List.of(shifted))));
-                yield new CaseExpr(List.of(
-                        new WhenThen(isBottom(op),
-                                CypherArtifacts.bottomLiteral(OclType.INTEGER))),
-                        CypherArtifacts.taggedScalar(OclType.INTEGER, rounded));
+                yield guarded(isBottom(op), OclType.INTEGER, rounded);
             }
-            default -> throw new RealizeError("R_UNCOVERED_CONSTRUCTOR",
-                    "unary " + u.operator + " is future work");
         });
     }
 

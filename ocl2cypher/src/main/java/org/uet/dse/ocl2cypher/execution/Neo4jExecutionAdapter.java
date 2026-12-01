@@ -1,11 +1,7 @@
 package org.uet.dse.ocl2cypher.execution;
 
 import java.util.*;
-import org.neo4j.driver.AuthTokens;
-import org.neo4j.driver.Driver;
-import org.neo4j.driver.GraphDatabase;
 import org.neo4j.driver.Session;
-import org.neo4j.driver.SessionConfig;
 import org.neo4j.driver.TransactionContext;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Serializer;
@@ -38,7 +34,6 @@ public final class Neo4jExecutionAdapter {
     private static final String MATERIALIZATION_VERSION_PROPERTY =
             "materializationVersion";
     private static final String MATERIALIZATION_VERSION = "2";
-    private static final String TRANSIENT_STABLE_KEY = "_stableKey";
     private static final String GRAPH_FINGERPRINT = "graphFingerprint";
     private static final List<String> RECOMMENDED_INDEXES = List.of(
             "CREATE INDEX ocl2cypher_managed_model IF NOT EXISTS "
@@ -59,64 +54,14 @@ public final class Neo4jExecutionAdapter {
         OBJECT_SNAPSHOT
     }
 
-    /** Prevent two in-process integration runs from replacing the same model scope. */
-    private static final java.util.concurrent.ConcurrentMap<String,
-            java.util.concurrent.locks.ReentrantLock> MATERIALIZATION_LOCKS =
-            new java.util.concurrent.ConcurrentHashMap<>();
-
     private Neo4jExecutionAdapter() {
     }
 
     public static final String DEFAULT_URI = "bolt://localhost:7687";
     public static final String DEFAULT_DATABASE = "neo4j";
     public static final String DEFAULT_USER = "neo4j";
-    public static final String DEFAULT_PASSWORD = "neo4j";
-
-    public record ExecutionConfig(String uri, String database, String user, String password) {
-        public ExecutionConfig {
-            Objects.requireNonNull(uri, "Neo4j URI");
-            Objects.requireNonNull(user, "Neo4j user");
-            Objects.requireNonNull(password, "Neo4j password");
-            database = normalizedDatabase(database);
-        }
-    }
-
-    public record ExecutionRequest(Serializer.Serialized serialized,
-                                  GraphModel graph,
-                                  String uri, String database, String user, String password,
-                                  Map<String, Object> extraParameters) {
-
-        public ExecutionRequest {
-            Objects.requireNonNull(serialized, "serialized Cypher");
-            Objects.requireNonNull(graph, "graph");
-            Objects.requireNonNull(uri, "Neo4j URI");
-            Objects.requireNonNull(user, "Neo4j user");
-            Objects.requireNonNull(password, "Neo4j password");
-            Objects.requireNonNull(extraParameters, "extra parameters");
-            database = normalizedDatabase(database);
-        }
-
-        public static ExecutionRequest of(Serializer.Serialized serialized, GraphModel graph) {
-            return new ExecutionRequest(serialized, graph,
-                    DEFAULT_URI, DEFAULT_DATABASE, DEFAULT_USER, DEFAULT_PASSWORD, Map.of());
-        }
-    }
 
     public record ExecutionResult(List<String> violationIds) {
-    }
-
-    /** Probe both server connectivity and the selected database. */
-    public static Result<Boolean> checkAvailability(ExecutionConfig config) {
-        try (Driver driver = GraphDatabase.driver(config.uri(),
-                AuthTokens.basic(config.user(), config.password()));
-             Session session = driver.session(SessionConfig.forDatabase(config.database()))) {
-            driver.verifyConnectivity();
-            session.run("RETURN 1 AS available").consume();
-            return Result.success(Boolean.TRUE);
-        } catch (RuntimeException e) {
-            return Result.failure(Stage.EXECUTION, "NEO4J_UNAVAILABLE",
-                    "Neo4j connectivity check failed: " + e.getMessage());
-        }
     }
 
     /** Execute the supplied text and parameter declarations without an AST dependency. */
@@ -141,34 +86,6 @@ public final class Neo4jExecutionAdapter {
         }
     }
 
-    /** Materialize the managed model namespace, then run the query. */
-    public static Result<ExecutionResult> executeWithMaterializedGraph(ExecutionRequest req) {
-        String lockKey = req.uri() + "\u0000" + String.valueOf(req.database())
-                + "\u0000" + req.graph().modelKey();
-        java.util.concurrent.locks.ReentrantLock lock = MATERIALIZATION_LOCKS.computeIfAbsent(
-                lockKey, ignored -> new java.util.concurrent.locks.ReentrantLock());
-        lock.lock();
-        try {
-            try (Driver driver = GraphDatabase.driver(req.uri(),
-                    AuthTokens.basic(req.user(), req.password()))) {
-                try (Session session = driver.session(
-                        SessionConfig.forDatabase(req.database()))) {
-                    return executeGraphMaterialized(session, req);
-                }
-            }
-        } catch (RuntimeException e) {
-            return Result.failure(Stage.EXECUTION, "EXECUTION_FAILED",
-                    "driver/connect failed: " + e.getMessage());
-        } finally {
-            lock.unlock();
-        }
-    }
-
-    /** Blank/null configuration means the explicit project default, never driver-dependent DB. */
-    public static String normalizedDatabase(String database) {
-        return database == null || database.isBlank() ? DEFAULT_DATABASE : database.trim();
-    }
-
     /**
      * Install the physical indexes used by generated MATCH patterns. Indexes
      * are deliberately outside the logical UML2Graph contract: they change no
@@ -188,12 +105,6 @@ public final class Neo4jExecutionAdapter {
         return RECOMMENDED_INDEXES;
     }
 
-    private static Result<ExecutionResult> executeGraphMaterialized(Session session,
-                                                                     ExecutionRequest req) {
-        materializeGraph(session, req.graph());
-        return execute(session, req.serialized(), req.extraParameters(), req.graph());
-    }
-
     /**
      * Replace only this graph's model namespace in one atomic write transaction.
      * Repository/schema nodes and relationships are created first; object,
@@ -204,22 +115,8 @@ public final class Neo4jExecutionAdapter {
     public static boolean materializeGraph(Session session, GraphModel g) {
         return session.executeWrite(tx -> {
             // Refuse a namespace containing foreign nodes, then replace only our nodes.
-            String fingerprint = GraphFingerprint.sha256(g);
-            Map<String, Object> model = Map.of(
-                "modelKey", g.modelKey(),
-                "encodingProfile", GraphModel.ENCODING_PROFILE,
-                "encodingVersion", GraphModel.ENCODING_VERSION,
-                MATERIALIZATION_VERSION_PROPERTY, MATERIALIZATION_VERSION,
-                "graphFingerprint", fingerprint);
-            long current = tx.run("MATCH (m:Model:" + quote(MANAGED_LABEL)
-                        + " {modelKey:$modelKey, encodingProfile:$encodingProfile, "
-                        + "encodingVersion:$encodingVersion, "
-                        + MATERIALIZATION_VERSION_PROPERTY + ":$"
-                        + MATERIALIZATION_VERSION_PROPERTY + ", "
-                        + "graphFingerprint:$graphFingerprint}) "
-                        + "RETURN count(m) AS count", model)
-                .single().get("count").asLong();
-            if (current == 1 && materializedCardinality(tx, g).matches(g)) {
+            Map<String, Object> model = modelMarker(g);
+            if (modelMarkerCount(tx, model) == 1 && materializedCardinality(tx, g).matches(g)) {
                 return Boolean.FALSE;
             }
             long foreignNodes = tx.run(
@@ -239,17 +136,15 @@ public final class Neo4jExecutionAdapter {
             tx.run("MATCH (n {modelKey: $modelKey}) WHERE n:" + quote(MANAGED_LABEL)
                         + " OR n." + MANAGED_PROPERTY + " = true DETACH DELETE n",
                 model).consume();
-            materializeNodes(tx, g, MaterializationPhase.SCHEMA);
-            materializeRelationships(tx, g, MaterializationPhase.SCHEMA);
-            materializeNodes(tx, g, MaterializationPhase.OBJECT_SNAPSHOT);
-            materializeRelationships(tx, g, MaterializationPhase.OBJECT_SNAPSHOT);
+            // Relationship endpoints are matched by the element ids returned when
+            // the nodes are created, which is a direct lookup rather than a scan.
+            Map<String, String> elementIds = new HashMap<>();
+            materializeNodes(tx, g, MaterializationPhase.SCHEMA, elementIds);
+            materializeRelationships(tx, g, MaterializationPhase.SCHEMA, elementIds);
+            materializeNodes(tx, g, MaterializationPhase.OBJECT_SNAPSHOT, elementIds);
+            materializeRelationships(tx, g, MaterializationPhase.OBJECT_SNAPSHOT, elementIds);
 
             validateMaterializedCardinality(tx, g);
-            // Endpoint matching needs this key only while the two phases are being
-            // built. Removing it keeps technical data out of Browser captions.
-            tx.run("MATCH (n:" + quote(MANAGED_LABEL) + " {modelKey:$modelKey}) "
-                        + "REMOVE n." + TRANSIENT_STABLE_KEY,
-                model).consume();
             return Boolean.TRUE;
         });
     }
@@ -257,39 +152,51 @@ public final class Neo4jExecutionAdapter {
 
 
     private static void materializeNodes(TransactionContext tx, GraphModel graph,
-                                         MaterializationPhase phase) {
+                                         MaterializationPhase phase,
+                                         Map<String, String> elementIds) {
         Map<List<String>, List<Map<String, Object>>> nodeBatches = new LinkedHashMap<>();
         for (var node : graph.nodes()) {
             if (phaseOf(node) != phase) continue;
-            Map<String, Object> props = materializedNodeProperties(graph, node);
             nodeBatches.computeIfAbsent(materializedNodeLabels(node), ignored -> new ArrayList<>())
-                    .add(props);
+                    .add(Map.of("key", node.stableKey(),
+                            "props", materializedNodeProperties(graph, node)));
         }
         for (Map.Entry<List<String>, List<Map<String, Object>>> batch : nodeBatches.entrySet()) {
             String labels = batch.getKey().isEmpty() ? ""
                     : ":" + String.join(":", batch.getKey().stream()
                             .map(Neo4jExecutionAdapter::quote).toList());
-            tx.run("UNWIND $rows AS row CREATE (n" + labels + ") SET n += row",
-                    Map.of("rows", batch.getValue())).consume();
+            for (var created : tx.run("UNWIND $rows AS row CREATE (n" + labels + ") "
+                            + "SET n += row.props RETURN row.key AS key, elementId(n) AS id",
+                    Map.of("rows", batch.getValue())).list()) {
+                elementIds.put(created.get("key").asString(), created.get("id").asString());
+            }
         }
     }
 
-    private static void requireCompatibleEncoding(Session session, GraphModel graph) {
-        Map<String, Object> parameters = Map.of(
+    /** Version, encoding and fingerprint recorded on the Model node of a namespace. */
+    private static Map<String, Object> modelMarker(GraphModel graph) {
+        return Map.of(
                 "modelKey", graph.modelKey(),
                 "encodingProfile", GraphModel.ENCODING_PROFILE,
                 "encodingVersion", GraphModel.ENCODING_VERSION,
                 MATERIALIZATION_VERSION_PROPERTY, MATERIALIZATION_VERSION,
                 "graphFingerprint", GraphFingerprint.sha256(graph));
-        long matches = session.executeRead(tx -> tx.run(
-                        "MATCH (m:Model:" + quote(MANAGED_LABEL)
-                                + " {modelKey:$modelKey, encodingProfile:$encodingProfile, "
-                                + "encodingVersion:$encodingVersion, "
-                                + MATERIALIZATION_VERSION_PROPERTY + ":$"
-                                + MATERIALIZATION_VERSION_PROPERTY + ", "
-                                + "graphFingerprint:$graphFingerprint}) "
-                                + "RETURN count(m) AS count", parameters)
-                .single().get("count").asLong());
+    }
+
+    private static long modelMarkerCount(TransactionContext tx, Map<String, Object> marker) {
+        return tx.run("MATCH (m:Model:" + quote(MANAGED_LABEL)
+                        + " {modelKey:$modelKey, encodingProfile:$encodingProfile, "
+                        + "encodingVersion:$encodingVersion, "
+                        + MATERIALIZATION_VERSION_PROPERTY + ":$"
+                        + MATERIALIZATION_VERSION_PROPERTY + ", "
+                        + "graphFingerprint:$graphFingerprint}) "
+                        + "RETURN count(m) AS count", marker)
+                .single().get("count").asLong();
+    }
+
+    private static void requireCompatibleEncoding(Session session, GraphModel graph) {
+        Map<String, Object> marker = modelMarker(graph);
+        long matches = session.executeRead(tx -> modelMarkerCount(tx, marker));
         if (matches != 1) {
             throw new IllegalStateException("GRAPH_ENCODING_MISMATCH: expected "
                     + GraphModel.ENCODING_PROFILE + " " + GraphModel.ENCODING_VERSION
@@ -298,15 +205,16 @@ public final class Neo4jExecutionAdapter {
     }
 
     private static void materializeRelationships(TransactionContext tx, GraphModel graph,
-                                                  MaterializationPhase phase) {
+                                                  MaterializationPhase phase,
+                                                  Map<String, String> elementIds) {
         Map<String, List<Map<String, Object>>> relationshipBatches = new LinkedHashMap<>();
         for (var relationship : graph.relationships()) {
             if (phaseOf(relationship) != phase) continue;
-            Map<String, Object> props = new LinkedHashMap<>(relationship.properties());
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("src", relationship.sourceKey());
-            row.put("tgt", relationship.targetKey());
-            row.put("props", props);
+            // A missing endpoint id matches nothing; the cardinality check then fails.
+            Map<String, Object> row = new HashMap<>();
+            row.put("src", elementIds.get(relationship.sourceKey()));
+            row.put("tgt", elementIds.get(relationship.targetKey()));
+            row.put("props", new LinkedHashMap<>(relationship.properties()));
             relationshipBatches.computeIfAbsent(
                             relationship.physicalType(), ignored -> new ArrayList<>())
                     .add(row);
@@ -314,14 +222,11 @@ public final class Neo4jExecutionAdapter {
         for (Map.Entry<String, List<Map<String, Object>>> batch
                  : relationshipBatches.entrySet()) {
             String q = "UNWIND $rows AS row "
-                    + "MATCH (a:" + quote(MANAGED_LABEL)
-                    + " { _stableKey: row.src, modelKey: $modelKey }) "
-                    + "MATCH (b:" + quote(MANAGED_LABEL)
-                    + " { _stableKey: row.tgt, modelKey: $modelKey }) "
+                    + "MATCH (a) WHERE elementId(a) = row.src "
+                    + "MATCH (b) WHERE elementId(b) = row.tgt "
                     + "CREATE (a)-[x:" + quote(batch.getKey()) + "]->(b) "
                     + "SET x += row.props";
-            tx.run(q, Map.of("rows", batch.getValue(),
-                    "modelKey", graph.modelKey())).consume();
+            tx.run(q, Map.of("rows", batch.getValue())).consume();
         }
     }
 
@@ -394,7 +299,6 @@ public final class Neo4jExecutionAdapter {
             props.put(MATERIALIZATION_VERSION_PROPERTY, MATERIALIZATION_VERSION);
             props.put(GRAPH_FINGERPRINT, GraphFingerprint.sha256(graph));
         }
-        props.put(TRANSIENT_STABLE_KEY, node.stableKey());
         props.remove(MANAGED_PROPERTY);
         return props;
     }
@@ -454,10 +358,5 @@ public final class Neo4jExecutionAdapter {
             return "";
         }
         return "`" + name.replace("`", "``") + "`";
-    }
-
-    public static Map<String, Object> buildParamMap(Serializer.Serialized serialized,
-            Map<String, Object> parameters, GraphModel graph) {
-        return Neo4jValueCodec.buildParamMap(serialized, parameters, graph);
     }
 }

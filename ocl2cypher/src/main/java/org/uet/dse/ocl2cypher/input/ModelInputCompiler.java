@@ -15,10 +15,11 @@ public final class ModelInputCompiler {
     private ModelInputCompiler() {
     }
 
+    /** Compile against the bundle's prepared graph, building one only when it has none. */
     public static Result<FileCompilation> compile(ModelInputBundle input,
                                                    String invariantName,
                                                    CypherAst.Dialect dialect) {
-        return compile(input, invariantName, dialect, null);
+        return compile(input, invariantName, dialect, input.preparedGraph());
     }
 
     /** Compile against a graph already built from this input; useful for invariant batches. */
@@ -76,7 +77,7 @@ public final class ModelInputCompiler {
             return Result.failure(realized.diagnostics());
         }
         var serialized = Serializer.serialize(realized.value());
-        return Result.success(new FileCompilation(input, source, document, core.value(),
+        return Result.success(new FileCompilation(input, source, core.value(),
                 graph.value(), query.value(), realized.value(), serialized));
     }
 

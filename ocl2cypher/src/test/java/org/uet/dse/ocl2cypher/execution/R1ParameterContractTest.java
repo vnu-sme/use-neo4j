@@ -18,7 +18,7 @@ import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 import org.uet.dse.ocl2cypher.graph.GraphKey;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.qcyp.NormQ;
+import org.uet.dse.ocl2cypher.qcyp.QRewriter;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
 import org.uet.dse.ocl2cypher.qcyp.QNode;
 import org.uet.dse.ocl2cypher.qcyp.QQuery;
@@ -36,7 +36,7 @@ class R1ParameterContractTest {
         var query = valueQuery(expression);
 
         assertTrue(QValidator.validate(query).isEmpty());
-        assertSame(expression, NormQ.normalizeExpr(expression));
+        assertSame(expression, new QRewriter().expression(expression));
 
         var realized = Realization.realize(query, new GraphModel("m"),
                 CypherAst.Dialect.CYPHER_5);

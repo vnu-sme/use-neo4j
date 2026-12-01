@@ -232,15 +232,8 @@ public abstract sealed class CoreExpr
         public Navigation(SourceSpan span, NavKind kind, CoreExpr source,
                           String associationKey, String roleName,
                           List<CoreExpr> qualifiers, OclType declaredType) {
-            this(span, kind, source, associationKey, roleName, qualifiers, declaredType, false);
-        }
-
-        public Navigation(SourceSpan span, NavKind kind, CoreExpr source,
-                          String associationKey, String roleName,
-                          List<CoreExpr> qualifiers, OclType declaredType,
-                          boolean reverse) {
             this(span, kind, source, associationKey, roleName, qualifiers,
-                    declaredType, reverse, false);
+                    declaredType, false, false);
         }
 
         public Navigation(SourceSpan span, NavKind kind, CoreExpr source,

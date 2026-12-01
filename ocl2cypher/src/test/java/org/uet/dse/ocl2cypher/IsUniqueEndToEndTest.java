@@ -8,15 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.api.CoreOracle;
-import org.uet.dse.ocl2cypher.api.FrontendCompiler;
 import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
-import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Neo4jCypherParserGate;
-import org.uet.dse.ocl2cypher.cypher.Realization;
-import org.uet.dse.ocl2cypher.cypher.Serializer;
-import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
 import org.uet.dse.ocl2cypher.qcyp.QNode;
 import org.uet.dse.ocl2cypher.runtime.OclType;
@@ -26,6 +19,7 @@ import org.uet.dse.ocl2cypher.source.model.Snapshot;
 import org.uet.dse.ocl2cypher.source.model.UmlAssociation;
 import org.uet.dse.ocl2cypher.source.model.UmlAttribute;
 import org.uet.dse.ocl2cypher.source.model.UmlClass;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
 
 /** Regression for the manuscript's central uniqueness invariant. */
 class IsUniqueEndToEndTest {
@@ -55,28 +49,16 @@ class IsUniqueEndToEndTest {
                 .link("relationAttrs", "relation_bad", "bad_id_2")
                 .build();
 
-        var frontend = FrontendCompiler.compile(OCL, schema);
-        assertTrue(frontend.isSuccess(), () -> frontend.diagnostics().toString());
-        var document = frontend.value().get(0);
-        var lowered = CoreLowering.lower(schema, document, document.constraints.get(0));
-        assertTrue(lowered.isSuccess(), () -> lowered.diagnostics().toString());
-
-        var graph = GraphBuilder.build(schema, snapshot);
-        assertTrue(graph.isSuccess(), () -> graph.diagnostics().toString());
-        var query = QCypTranslator.translate(lowered.value());
-        assertTrue(query.isSuccess(), () -> query.diagnostics().toString());
-        assertTrue(query.value().expressionBody() instanceof QNode.QExpr.Let,
+        var pipeline = TestPipeline.compile(OCL, schema, snapshot);
+        assertTrue(pipeline.query().expressionBody() instanceof QNode.QExpr.Let,
                 "isUnique projection must be materialized once and shared");
 
         Set<String> expected = Set.of("relation_bad");
         assertEquals(expected, Set.copyOf(CoreOracle.violationsOclEq(OCL, schema, snapshot)));
         assertEquals(expected, Set.copyOf(QInterpreter.violations(schema,
-                graph.value().graph(), lowered.value(), query.value())));
+                pipeline.graph(), pipeline.core(), pipeline.query())));
 
-        var realized = Realization.realize(query.value(), graph.value().graph(),
-                CypherAst.Dialect.CYPHER_5);
-        assertTrue(realized.isSuccess(), () -> realized.diagnostics().toString());
-        String cypher = Serializer.cypherText(realized.value());
+        String cypher = pipeline.cypher();
         Neo4jCypherParserGate.assertParses(cypher);
         assertTrue(cypher.contains("COLLECT {UNWIND"),
                 "isUnique must use native grouping over the typed atomic carrier");

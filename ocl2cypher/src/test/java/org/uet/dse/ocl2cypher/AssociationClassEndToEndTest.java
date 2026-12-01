@@ -1,5 +1,11 @@
 package org.uet.dse.ocl2cypher;
 
+import org.uet.dse.ocl2cypher.support.TestPipeline;
+
+import org.uet.dse.ocl2cypher.execution.Neo4jTestSupport;
+
+import org.uet.dse.ocl2cypher.source.model.SnapshotObserver;
+
 import org.uet.dse.ocl2cypher.graph.GraphTestObserver;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -7,9 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.uet.dse.ocl2cypher.core.CoreInterpreter;
 import org.uet.dse.ocl2cypher.core.CoreLowering;
@@ -18,7 +22,6 @@ import org.uet.dse.ocl2cypher.cypher.Realization;
 import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.execution.Neo4jExecutionAdapter;
 import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
 import org.uet.dse.ocl2cypher.runtime.OclType;
@@ -190,7 +193,7 @@ class AssociationClassEndToEndTest {
         assertTrue(built.isSuccess(), () -> "graph: " + built.diagnostics());
         GraphModel graph = built.value().graph();
 
-        assertEquals(List.of("rx1", "rx2"), snapshot.associationClassObjects(
+        assertEquals(List.of("rx1", "rx2"), SnapshotObserver.associationClassObjects(snapshot, 
                 schema, "Prescription", "doctor1", List.of()));
         assertEquals(List.of("rx1", "rx2"), GraphTestObserver.associationClassObjects(
                 graph, schema, "doctor1", "Prescription", List.of()));
@@ -237,41 +240,15 @@ class AssociationClassEndToEndTest {
 
     @Test
     void associationClassViolationSetMatchesRealNeo4jWhenEnabled() {
-        Assumptions.assumeTrue("true".equalsIgnoreCase(System.getenv(
-                "OCL2CYPHER_RUN_NEO4J_E2E")),
-                "enable explicitly for database writes");
+        Neo4jTestSupport.assumeEnabled("OCL2CYPHER_RUN_NEO4J_E2E");
         String modelKey = "ocl2cypher-e2e-association-class-" + java.util.UUID.randomUUID();
         SchemaModel schema = schema(modelKey);
         Snapshot snapshot = snapshot();
-        var frontend = org.uet.dse.ocl2cypher.api.FrontendCompiler.compile(INVARIANT, schema);
-        assertTrue(frontend.isSuccess(), () -> "frontend: " + frontend.diagnostics());
-        var document = frontend.value().get(0);
-        var core = CoreLowering.lower(schema, document, document.constraints.get(0));
-        assertTrue(core.isSuccess(), () -> "lowering: " + core.diagnostics());
-        var graph = GraphBuilder.build(schema, snapshot);
-        assertTrue(graph.isSuccess(), () -> "graph: " + graph.diagnostics());
-        var query = QCypTranslator.translate(core.value());
-        assertTrue(query.isSuccess(), () -> "translation: " + query.diagnostics());
-        var artifact = Realization.realize(query.value(), graph.value().graph(),
-                CypherAst.Dialect.CYPHER_5);
-        assertTrue(artifact.isSuccess(), () -> "realization: " + artifact.diagnostics());
-
-        String uri = requiredEnvironment("NEO4J_URI");
-        String database = requiredEnvironment("NEO4J_DB");
-        String user = requiredEnvironment("NEO4J_USER");
-        String password = requiredEnvironment("NEO4J_PASSWORD");
-        var request = new Neo4jExecutionAdapter.ExecutionRequest(Serializer.serialize(artifact.value()),
-                graph.value().graph(), uri, database, user, password, Map.of());
-        var execution = Neo4jExecutionAdapter.executeWithMaterializedGraph(request);
+        var pipeline = TestPipeline.compile(INVARIANT, schema, snapshot);
+        var execution = Neo4jTestSupport.runOnce(Serializer.serialize(pipeline.artifact()),
+                pipeline.graph());
         assertTrue(execution.isSuccess(), () -> "Neo4j: " + execution.diagnostics());
         assertEquals(Set.of("doctor2"), Set.copyOf(execution.value().violationIds()));
-    }
-
-    private static String requiredEnvironment(String name) {
-        String value = System.getenv(name);
-        assertTrue(value != null && !value.isBlank(),
-                "Neo4j association-class E2E requires " + name);
-        return value;
     }
 
     private static boolean containsAssociationClassCall(OmgAs.OclExpression expression) {

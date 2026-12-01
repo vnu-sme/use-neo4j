@@ -11,15 +11,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
-import org.uet.dse.ocl2cypher.api.FrontendCompiler;
 import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks.Request;
 import org.uet.dse.ocl2cypher.core.CoreInterpreter;
-import org.uet.dse.ocl2cypher.core.CoreLowering;
 import org.uet.dse.ocl2cypher.cypher.CypherAst;
 import org.uet.dse.ocl2cypher.cypher.Realization;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
-import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
 import org.uet.dse.ocl2cypher.runtime.Boolean3;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
@@ -27,6 +23,7 @@ import org.uet.dse.ocl2cypher.source.model.SchemaModel;
 import org.uet.dse.ocl2cypher.source.model.Snapshot;
 import org.uet.dse.ocl2cypher.source.model.UmlAttribute;
 import org.uet.dse.ocl2cypher.source.model.UmlClass;
+import org.uet.dse.ocl2cypher.support.TestPipeline;
 
 /** Semantic boundary checks grouped by responsibility. */
 class ScalarBoundaryRegressionTest {
@@ -147,19 +144,12 @@ class ScalarBoundaryRegressionTest {
 
         assertEquals(List.of("p"), org.uet.dse.ocl2cypher.api.CoreOracle
                 .violationsOclEq(source, sm, sn));
-        var parsed = FrontendCompiler.compile(source, sm);
-        assertTrue(parsed.isSuccess(), () -> parsed.diagnostics().toString());
-        var doc = parsed.value().get(0);
-        var lowered = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-        assertTrue(lowered.isSuccess(), () -> lowered.diagnostics().toString());
-        var translated = ExpressionChecks.translate(lowered.value());
-        assertTrue(translated.isSuccess(), () -> translated.diagnostics().toString());
-        GraphModel graph = GraphBuilder.build(sm, sn).value().graph();
+        var pipeline = TestPipeline.compile(source, sm, sn);
         CoreInterpreter.Env env = new CoreInterpreter.Env();
-        env.bind(lowered.value().selfVariable(),
+        env.bind(pipeline.core().selfVariable(),
                 new OclValue.ObjectValue(OclType.clazz("Person"), "p"));
         assertTrue(org.uet.dse.ocl2cypher.qcyp.QInterpreter.evalExpr(
-                sm, graph, env, translated.value().expressionBody()).isBottom());
+                sm, pipeline.graph(), env, pipeline.query().expressionBody()).isBottom());
     }
 
     @Test
@@ -187,18 +177,10 @@ class ScalarBoundaryRegressionTest {
                 "(-2).abs() = 2", "2.min(3) = 2", "2.max(3) = 3")) {
             String source = "context Person inv Certified: " + body;
             assertEquals(List.of(), org.uet.dse.ocl2cypher.api.CoreOracle.violationsOclEq(source, sm, sn));
-            var fe = FrontendCompiler.compile(source, sm);
-            assertTrue(fe.isSuccess(), () -> fe.diagnostics().toString());
-            var doc = fe.value().get(0);
-            var core = CoreLowering.lower(sm, doc, doc.constraints.get(0));
-            assertTrue(core.isSuccess(), () -> core.diagnostics().toString());
-            var q = ExpressionChecks.translate(core.value());
-            assertTrue(q.isSuccess(), () -> q.diagnostics().toString());
-            var graph = GraphBuilder.build(sm, sn);
-            assertTrue(graph.isSuccess(), () -> graph.diagnostics().toString());
+            var pipeline = TestPipeline.compile(source, sm, sn);
             assertEquals(List.of(), org.uet.dse.ocl2cypher.qcyp.QInterpreter.violations(
-                    sm, graph.value().graph(), core.value(), q.value()), source);
-            org.uet.dse.ocl2cypher.cypher.Neo4jCypherParserGate.assertParses(realizeViolationText(source, sm, sn));
+                    sm, pipeline.graph(), pipeline.core(), pipeline.query()), source);
+            org.uet.dse.ocl2cypher.cypher.Neo4jCypherParserGate.assertParses(pipeline.cypher());
         }
     }
 

@@ -21,7 +21,6 @@ class UseOracleDifferentialTest {
 
     private static final Path MEDICAL = Path.of("..", "example", "medical");
     private static final Path CAR_RENTAL = Path.of("..", "example", "carrental", "umlmm");
-    private static final Path LIBRARY = Path.of("..", "research", "Case Study");
     private static final Set<String> CAR_RENTAL_FRONTEND_BOUNDARY = Set.of();
 
     @Test
@@ -30,7 +29,7 @@ class UseOracleDifferentialTest {
                 MEDICAL.resolve("medical.use"),
                 MEDICAL.resolve("invariants.ocl"),
                 MEDICAL.resolve("medical.soil"));
-        Map<String, Set<String>> expected = expected(
+        Map<String, Set<String>> expected = ExpectedViolations.read(
                 MEDICAL.resolve("expected-violations.csv"));
         assertEquals(expected, use.violations(), "V_USE vs reviewed Medical CSV");
 
@@ -59,7 +58,7 @@ class UseOracleDifferentialTest {
         var use = UseEvaluationAdapter.evaluate(
                 CAR_RENTAL.resolve("carrentalmodel.use"), invariants,
                 CAR_RENTAL.resolve("carrental-experiment.soil"));
-        Map<String, Set<String>> expected = expected(
+        Map<String, Set<String>> expected = ExpectedViolations.read(
                 CAR_RENTAL.resolve("expected-violations-extended.csv"));
         assertEquals(expected, use.violations(), "V_USE vs reviewed CarRental CSV");
 
@@ -87,40 +86,23 @@ class UseOracleDifferentialTest {
     @Test
     void useAgreesWithLibraryExpectedIdsOnEverySnapshot() throws Exception {
         Map<String, Path> snapshots = new LinkedHashMap<>();
-        snapshots.put("SN1", LIBRARY.resolve("snapshot-main.soil"));
-        snapshots.put("SN2", LIBRARY.resolve("snapshot-empty.soil"));
-        snapshots.put("SN3", LIBRARY.resolve("snapshot-bottom.soil"));
+        Path library = LibraryCorpus.corpusDir();
+        snapshots.put("SN1", library.resolve("snapshot-main.soil"));
+        snapshots.put("SN2", library.resolve("snapshot-empty.soil"));
+        snapshots.put("SN3", library.resolve("snapshot-bottom.soil"));
         Map<String, Map<String, Set<String>>> expected = expectedBySnapshot(
-                LIBRARY.resolve("expected-violations.csv"));
+                library.resolve("expected-violations.csv"));
         int evaluations = 0;
         for (var snapshot : snapshots.entrySet()) {
             var use = UseEvaluationAdapter.evaluate(
-                    LIBRARY.resolve("library.use"),
-                    LIBRARY.resolve("invariants.ocl"), snapshot.getValue());
+                    library.resolve("library.use"),
+                    library.resolve("invariants.ocl"), snapshot.getValue());
             assertEquals(expected.get(snapshot.getKey()), use.violations(),
                     "V_USE vs reviewed Library CSV for " + snapshot.getKey());
             evaluations += use.objectEvaluations();
         }
         System.out.println("PASS: V_USE Library: 26 invariants over 3 snapshots; "
                 + evaluations + " USE object evaluations");
-    }
-
-    private static Map<String, Set<String>> expected(Path csv) throws Exception {
-        var lines = Files.readAllLines(csv);
-        assertEquals("invariant,ids,classification", lines.get(0));
-        Map<String, Set<String>> result = new LinkedHashMap<>();
-        for (String line : lines.subList(1, lines.size())) {
-            if (line.isBlank()) {
-                continue;
-            }
-            String[] fields = line.split(",", -1);
-            assertEquals(3, fields.length, line);
-            Set<String> ids = fields[1].isEmpty()
-                    ? Set.of() : Set.of(fields[1].split(";"));
-            assertEquals(null, result.putIfAbsent(fields[0], ids),
-                    "duplicate expected row: " + fields[0]);
-        }
-        return result;
     }
 
     private static Map<String, Map<String, Set<String>>> expectedBySnapshot(Path csv)

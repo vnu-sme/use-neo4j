@@ -1,5 +1,7 @@
 package org.uet.dse.ocl2cypher.core;
 
+import org.uet.dse.ocl2cypher.source.model.SnapshotObserver;
+
 import org.uet.dse.ocl2cypher.qcyp.ExpressionChecks;
 
 import java.math.BigDecimal;
@@ -9,7 +11,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import org.uet.dse.ocl2cypher.runtime.Boolean3;
-import org.uet.dse.ocl2cypher.runtime.OclEquality;
 import org.uet.dse.ocl2cypher.runtime.OclType;
 import org.uet.dse.ocl2cypher.runtime.OclValue;
 import org.uet.dse.ocl2cypher.source.model.SchemaModel;
@@ -44,7 +45,7 @@ public final class CoreInterpreter {
     /** Evaluate one invariant on every classified instance and collect violations (F or bottom). */
     public static List<String> violations(SchemaModel sm, Snapshot sn, CoreInvariant unit) {
         List<String> r = new ArrayList<>();
-        for (String sid : sn.objectsOfClass(sm, unit.contextClassKey())) {
+        for (String sid : SnapshotObserver.objectsOfClass(sn, sm, unit.contextClassKey())) {
             Env env = new Env();
             env.bind(unit.selfVariable(),
                     new OclValue.ObjectValue(OclType.clazz(unit.contextClassKey()), sid));
@@ -227,7 +228,7 @@ public final class CoreInterpreter {
                 }
                 qualifiers.add(value);
             }
-            List<String> occurrences = sn.associationClassObjects(sm,
+            List<String> occurrences = SnapshotObserver.associationClassObjects(sn, sm,
                     acn.associationClassKey,
                     ((OclValue.ObjectValue) recv).stableId(), qualifiers);
             if (acn.kind == CoreExpr.NavKind.TO_ONE) {
@@ -244,7 +245,7 @@ public final class CoreInterpreter {
         }
         if (e instanceof CoreExpr.AllInstances ai) {
             List<OclValue> members = new ArrayList<>();
-            for (String sid : sn.objectsOfClass(sm, ai.classKey)) {
+            for (String sid : SnapshotObserver.objectsOfClass(sn, sm, ai.classKey)) {
                 members.add(new OclValue.ObjectValue(OclType.clazz(ai.classKey), sid));
             }
             return new OclValue.SetValue(OclType.set(OclType.clazz(ai.classKey)), members);
@@ -333,7 +334,7 @@ public final class CoreInterpreter {
             }
             qualifierValues.add(qv);
         }
-        List<String> targets = sn.linkTargets(sm, nav.roleName, sid, nav.reverse, qualifierValues);
+        List<String> targets = SnapshotObserver.linkTargets(sn, sm, nav.roleName, sid, nav.reverse, qualifierValues);
         if (nav.kind == CoreExpr.NavKind.TO_ONE) {
             if (targets.size() != 1) {
                 return new OclValue.BottomValue(resultType);
@@ -483,12 +484,10 @@ public final class CoreInterpreter {
                 yield won ? Boolean3.TRUE : Boolean3.FALSE;
             }
             case VALUE_EQUAL -> {
-                OclEquality.BoolKind k = OclEquality.equal(left, right);
-                yield k == OclEquality.BoolKind.TRUE ? Boolean3.TRUE : Boolean3.FALSE;
+                yield left.equals(right) ? Boolean3.TRUE : Boolean3.FALSE;
             }
             case VALUE_NOT_EQUAL -> {
-                OclEquality.BoolKind k = OclEquality.equal(left, right);
-                yield k == OclEquality.BoolKind.TRUE ? Boolean3.FALSE : Boolean3.TRUE;
+                yield left.equals(right) ? Boolean3.FALSE : Boolean3.TRUE;
             }
             case BOOLEAN_AND -> {
                 yield Boolean3.and(left, right);
@@ -572,19 +571,19 @@ public final class CoreInterpreter {
 
     private static boolean occurs(OclValue.CollectionValue coll, OclValue sought) {
         if (coll instanceof OclValue.SetValue sv) {
-            return sv.containsUsingOclEquality(sought);
+            return sv.contains(sought);
         }
-        return ((OclValue.BagValue) coll).containsUsingOclEquality(sought);
+        return ((OclValue.BagValue) coll).contains(sought);
     }
 
     private static int collCount(OclValue.SetValue sv, OclValue sought) {
-        return sv.containsUsingOclEquality(sought) ? 1 : 0;
+        return sv.contains(sought) ? 1 : 0;
     }
 
     private static int bagCount(OclValue.BagValue bv, OclValue sought) {
         int c = 0;
         for (OclValue occ : bv.occurrences()) {
-            if (OclEquality.equal(occ, sought) == OclEquality.BoolKind.TRUE) {
+            if (occ.equals(sought)) {
                 c++;
             }
         }
@@ -741,7 +740,7 @@ public final class CoreInterpreter {
                     child.bind(it.iterator, o);
                     OclValue image = eval(sm, sn, child, it.body);
                     for (OclValue existing : images) {
-                        if (OclEquality.equal(image, existing) == OclEquality.BoolKind.TRUE) {
+                        if (image.equals(existing)) {
                             return Boolean3.FALSE;
                         }
                     }

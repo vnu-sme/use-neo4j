@@ -1,5 +1,6 @@
 package org.uet.dse.ocl2cypher.source.model;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import org.uet.dse.ocl2cypher.diagnostics.Diagnostic;
@@ -66,31 +67,13 @@ public final class Admission {
                     "type is outside OCL_val: " + node.type, node.span));
         }
         if (node instanceof OmgAs.PropertyCallExp property) {
-            Optional<Diagnostic> failure = checkOmgNode(property.source, false);
-            if (failure.isPresent()) return failure;
-            for (OmgAs.OclExpression qualifier : property.qualifier) {
-                failure = checkOmgNode(qualifier, false);
-                if (failure.isPresent()) return failure;
-                if (qualifier.type == null || !qualifier.type.isAtomic()) {
-                    return Optional.of(error("N_QUALIFIER_TYPE",
-                            "qualifier must be scalar", qualifier.span));
-                }
-            }
+            return checkNavigation(property.source, property.qualifier);
         } else if (node instanceof OmgAs.AssociationClassCallExp associationClass) {
             // Association-class navigation is an admitted N_SM constructor.  Its
             // source and qualifier expressions are checked exactly like ordinary
             // navigation; the resolved association-class identity is retained for
             // the G-AC observer and must not be rejected at admission.
-            Optional<Diagnostic> failure = checkOmgNode(associationClass.source, false);
-            if (failure.isPresent()) return failure;
-            for (OmgAs.OclExpression qualifier : associationClass.qualifier) {
-                failure = checkOmgNode(qualifier, false);
-                if (failure.isPresent()) return failure;
-                if (qualifier.type == null || !qualifier.type.isAtomic()) {
-                    return Optional.of(error("N_QUALIFIER_TYPE",
-                            "qualifier must be scalar", qualifier.span));
-                }
-            }
+            return checkNavigation(associationClass.source, associationClass.qualifier);
         } else if (node instanceof OmgAs.OperationCallExp operation) {
             OclOperation kind;
             try {
@@ -179,6 +162,22 @@ public final class Admission {
     private static Diagnostic error(String code, String message,
                                     org.uet.dse.ocl2cypher.diagnostics.SourceSpan span) {
         return Diagnostic.builder(code, Stage.N_SM, message).span(span).build();
+    }
+
+    /** A navigation's source and its scalar qualifier expressions. */
+    private static Optional<Diagnostic> checkNavigation(OmgAs.OclExpression source,
+                                                        List<OmgAs.OclExpression> qualifiers) {
+        Optional<Diagnostic> failure = checkOmgNode(source, false);
+        if (failure.isPresent()) return failure;
+        for (OmgAs.OclExpression qualifier : qualifiers) {
+            failure = checkOmgNode(qualifier, false);
+            if (failure.isPresent()) return failure;
+            if (qualifier.type == null || !qualifier.type.isAtomic()) {
+                return Optional.of(error("N_QUALIFIER_TYPE",
+                        "qualifier must be scalar", qualifier.span));
+            }
+        }
+        return Optional.empty();
     }
 
     private static boolean isUnsupportedOp(OclOperation op) {

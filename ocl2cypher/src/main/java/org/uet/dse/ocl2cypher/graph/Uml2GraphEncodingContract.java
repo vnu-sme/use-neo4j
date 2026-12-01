@@ -76,6 +76,11 @@ public final class Uml2GraphEncodingContract {
         public static final String SOURCE_QUALIFIER_COUNT = "sourceQualifierCount";
         public static final String TARGET_QUALIFIER_COUNT = "targetQualifierCount";
         public static final String IS_ASSOCIATION_CLASS = "isAssociationClass";
+
+        /** Prefix of the per-qualifier properties of the source or the target end. */
+        public static String qualifierPrefix(boolean sourceEnd) {
+            return sourceEnd ? "sourceQualifier::" : "targetQualifier::";
+        }
         public static final String ASSOCIATION_CLASS_OBJECT_KEY = "associationClassObjectKey";
 
         private Property() {

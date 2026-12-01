@@ -28,9 +28,9 @@ import org.uet.dse.ocl2cypher.cypher.Serializer;
 import org.uet.dse.ocl2cypher.diagnostics.SourceSpan;
 import org.uet.dse.ocl2cypher.graph.GraphBuilder;
 import org.uet.dse.ocl2cypher.graph.GraphKey;
+import org.uet.dse.ocl2cypher.graph.GraphKeyDecoder;
 import org.uet.dse.ocl2cypher.graph.GraphModel;
-import org.uet.dse.ocl2cypher.qcyp.NormQ;
-import org.uet.dse.ocl2cypher.qcyp.QCypTranslator;
+import org.uet.dse.ocl2cypher.qcyp.QKeys;
 import org.uet.dse.ocl2cypher.qcyp.QInterpreter;
 import org.uet.dse.ocl2cypher.qcyp.QNode;
 import org.uet.dse.ocl2cypher.qcyp.QQuery;
@@ -138,9 +138,9 @@ class SemanticBoundaryRegressionTest {
                 .build();
         var reorderedKeys = GraphBuilder.build(sm, reordered).value().graph().relationships()
                 .stream().map(GraphModel.Relationship::stableKey).toList();
-        assertEquals(first.stream().filter(k -> GraphKey.isKind(k, GraphKey.Kind.LINK))
+        assertEquals(first.stream().filter(k -> GraphKeyDecoder.isKind(k, GraphKey.Kind.LINK))
                         .sorted().toList(),
-                reorderedKeys.stream().filter(k -> GraphKey.isKind(k, GraphKey.Kind.LINK))
+                reorderedKeys.stream().filter(k -> GraphKeyDecoder.isKind(k, GraphKey.Kind.LINK))
                         .sorted().toList());
 
         SchemaModel cyclic = SchemaModel.builder("cycle")
@@ -395,18 +395,17 @@ class SemanticBoundaryRegressionTest {
     }
 
     @Test
-    void normalizationIsMandatoryAtRAndIdempotentByStructuralKey() {
+    void membershipRealizesAsAnyAndItsStructuralKeyIsStable() {
         SourceSpan span = SourceSpan.UNKNOWN;
         QNode.QExpr one = new QNode.QExpr.Constant(span, OclType.INTEGER, BigInteger.ONE);
         QNode.QExpr set = new QNode.QExpr.CollectionLiteral(span,
                 CoreExpr.CollectionKind.SET, List.of(one), OclType.set(OclType.INTEGER));
-        QNode.QExpr derived = new QNode.QExpr.IncludesFamily(span, QNode.QKind.INCLUDES,
-                set, one, OclType.BOOLEAN);
-        QNode.QExpr once = NormQ.normalizeExpr(derived);
-        QNode.QExpr twice = NormQ.normalizeExpr(once);
+        QNode.QExpr derived = new QNode.QExpr.Binary(span,
+                CoreExpr.BinaryOp.COLLECTION_INCLUDES, set, one, OclType.BOOLEAN);
+        QNode.QExpr rebuilt = new QNode.QExpr.Binary(span,
+                CoreExpr.BinaryOp.COLLECTION_INCLUDES, set, one, OclType.BOOLEAN);
 
-        assertInstanceOfBinary(once);
-        assertEquals(NormQ.structuralKey(once), NormQ.structuralKey(twice));
+        assertEquals(QKeys.structuralKey(derived), QKeys.structuralKey(rebuilt));
 
         CoreDeclaration self = new CoreDeclaration(1, "self", CoreDeclaration.Kind.SELF,
                 OclType.clazz("Person"));

@@ -60,7 +60,7 @@ class T8BatchTest {
             }
             var result = QBatchTranslator.translate(units);
             assertFailure(result, "T_G_SYNTAX");
-            assertFalse(result.hasValue());
+            assertFalse(result.isSuccess());
             assertEquals("u" + failureIndex,
                     result.primaryDiagnostic().sourceId().orElseThrow());
         }

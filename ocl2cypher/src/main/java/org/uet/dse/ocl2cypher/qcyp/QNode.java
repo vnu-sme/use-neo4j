@@ -39,10 +39,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
             case QExpr.Exists3 x -> List.of(x.source, x.predicate);
             case QExpr.ForAll3 x -> List.of(x.source, x.predicate);
             case QExpr.CollectionLiteral x -> x.elements;
-            case QExpr.IncludesFamily x -> List.of(x.source, x.element);
-            case QExpr.CountFamily x -> x.element == null
-                    ? List.of(x.source) : List.of(x.source, x.element);
-            case QExpr.SetAlgebra x -> List.of(x.left, x.right);
             case QExpr.Materialize x -> List.of(x.plan);
             case QPlan.FromCollection x -> List.of(x.collection);
             case QPlan.ScanClass x -> List.of();
@@ -74,48 +70,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
         return count;
     }
 
-    public enum QKind {
-        // QExpr (scalar / collection-valued)
-        VARIABLE,
-        PARAMETER,
-        BOTTOM,
-        CONSTANT,
-        COERCE,
-        LET,
-        IF,
-        READ_ATTRIBUTE,
-        NAVIGATE_ONE,
-        TYPE_TEST,
-        TYPE_CAST,
-        UNARY,
-        BINARY,
-        EXISTS3,
-        FORALL3,
-        SET_LITERAL,
-        BAG_LITERAL,
-        INCLUDES,
-        EXCLUDES,
-        INCLUDES_ALL,
-        EXCLUDES_ALL,
-        COUNT,
-        SIZE,
-        IS_EMPTY,
-        NOT_EMPTY,
-        SUM,
-        SET_UNION,
-        SET_INTERSECTION,
-        MATERIALIZE,
-        // QPlan (occurrence-oriented)
-        FROM_COLLECTION,
-        SCAN_CLASS,
-        NAVIGATE_MANY,
-        FILTER_SELECT,
-        FILTER_REJECT,
-        COLLECT,
-        DISTINCT,
-        PLAN_LET
-    }
-
     // ---- QExpr ----------------------------------------------------------
 
     public abstract static sealed class QExpr implements QNode
@@ -123,7 +77,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                     QExpr.Let, QExpr.IfExpr, QExpr.ReadAttribute, QExpr.NavigateOne,
                     QExpr.TypeTest, QExpr.TypeCast, QExpr.Unary, QExpr.Binary,
                     QExpr.Exists3, QExpr.ForAll3, QExpr.CollectionLiteral,
-                    QExpr.IncludesFamily, QExpr.CountFamily, QExpr.SetAlgebra,
                     QExpr.Materialize {
         public final SourceSpan span;
         public final OclType type;
@@ -133,8 +86,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
             this.type = Objects.requireNonNull(type, "type");
         }
 
-        public abstract QKind kind();
-
         public static final class Variable extends QExpr {
             public final CoreDeclaration declaration;
 
@@ -142,8 +93,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 super(span, declaration.type());
                 this.declaration = Objects.requireNonNull(declaration, "declaration");
             }
-
-            @Override public QKind kind() { return QKind.VARIABLE; }
         }
 
         /** Public runtime parameter, separate from lexical variable bindings. */
@@ -154,13 +103,10 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 super(span, Objects.requireNonNull(parameter, "parameter").expectedType());
                 this.parameter = parameter;
             }
-
-            @Override public QKind kind() { return QKind.PARAMETER; }
         }
 
         public static final class Bottom extends QExpr {
             public Bottom(SourceSpan span, OclType type) { super(span, type); }
-            @Override public QKind kind() { return QKind.BOTTOM; }
         }
 
         public static final class Constant extends QExpr {
@@ -174,8 +120,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 super(span, type);
                 this.literalValue = Objects.requireNonNull(literalValue, "literal");
             }
-
-            @Override public QKind kind() { return QKind.CONSTANT; }
         }
 
         public static final class Coerce extends QExpr {
@@ -190,8 +134,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.sourceType = sourceType;
                 this.source = source;
             }
-
-            @Override public QKind kind() { return QKind.COERCE; }
         }
 
         public static final class Let extends QExpr {
@@ -205,8 +147,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.value = value;
                 this.body = body;
             }
-
-            @Override public QKind kind() { return QKind.LET; }
         }
 
         public static final class IfExpr extends QExpr {
@@ -220,8 +160,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.thenExpr = thenExpr;
                 this.elseExpr = elseExpr;
             }
-
-            @Override public QKind kind() { return QKind.IF; }
         }
 
         public static final class ReadAttribute extends QExpr {
@@ -236,8 +174,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.ownerClassKey = ownerClassKey;
                 this.attributeName = attributeName;
             }
-
-            @Override public QKind kind() { return QKind.READ_ATTRIBUTE; }
         }
 
         public static final class NavigateOne extends QExpr {
@@ -251,23 +187,11 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
             public final boolean viaAssociationClass;
             public final List<QExpr> qualifiers;
 
+            /** Forward navigation of an ordinary association. */
             public NavigateOne(SourceSpan span, QExpr source, String associationKey,
                                String roleName, List<QExpr> qualifiers, OclType targetType) {
-                this(span, source, associationKey, roleName, qualifiers, targetType, false);
-            }
-
-            public NavigateOne(SourceSpan span, QExpr source, String associationKey,
-                               String roleName, List<QExpr> qualifiers, OclType targetType,
-                               boolean reverse) {
                 this(span, source, associationKey, roleName, qualifiers, targetType,
-                        reverse, false, false);
-            }
-
-            public NavigateOne(SourceSpan span, QExpr source, String associationKey,
-                               String roleName, List<QExpr> qualifiers, OclType targetType,
-                               boolean reverse, boolean associationClass) {
-                this(span, source, associationKey, roleName, qualifiers, targetType,
-                        reverse, associationClass, false);
+                        false, false, false);
             }
 
             public NavigateOne(SourceSpan span, QExpr source, String associationKey,
@@ -283,8 +207,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.viaAssociationClass = viaAssociationClass;
                 this.qualifiers = List.copyOf(qualifiers);
             }
-
-            @Override public QKind kind() { return QKind.NAVIGATE_ONE; }
         }
 
         public static final class TypeTest extends QExpr {
@@ -299,8 +221,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.source = source;
                 this.targetClassKey = targetClassKey;
             }
-
-            @Override public QKind kind() { return QKind.TYPE_TEST; }
         }
 
         public static final class TypeCast extends QExpr {
@@ -312,8 +232,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.source = source;
                 this.targetClassKey = targetClassKey;
             }
-
-            @Override public QKind kind() { return QKind.TYPE_CAST; }
         }
 
         public static final class Unary extends QExpr {
@@ -326,8 +244,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.operator = op;
                 this.operand = operand;
             }
-
-            @Override public QKind kind() { return QKind.UNARY; }
         }
 
         public static final class Binary extends QExpr {
@@ -342,8 +258,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.left = left;
                 this.right = right;
             }
-
-            @Override public QKind kind() { return QKind.BINARY; }
         }
 
         public static final class Exists3 extends QExpr {
@@ -357,8 +271,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.iterator = iterator;
                 this.predicate = predicate;
             }
-
-            @Override public QKind kind() { return QKind.EXISTS3; }
         }
 
         public static final class ForAll3 extends QExpr {
@@ -372,8 +284,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.iterator = iterator;
                 this.predicate = predicate;
             }
-
-            @Override public QKind kind() { return QKind.FORALL3; }
         }
 
         public static final class CollectionLiteral extends QExpr {
@@ -387,62 +297,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.collectionKind = kind;
                 this.elements = List.copyOf(elements);
             }
-
-            @Override public QKind kind() {
-                return collectionKind == org.uet.dse.ocl2cypher.core.CoreExpr.CollectionKind.SET
-                        ? QKind.SET_LITERAL : QKind.BAG_LITERAL;
-            }
-        }
-
-        public static final class IncludesFamily extends QExpr {
-            public final QKind includesKind;
-            public final QExpr source;
-            public final QExpr element;
-
-            public IncludesFamily(SourceSpan span, QKind includesKind,
-                                  QExpr source, QExpr element, OclType resultType) {
-                super(span, resultType);
-                this.includesKind = includesKind;
-                this.source = source;
-                this.element = element;
-            }
-
-            @Override public QKind kind() { return includesKind; }
-        }
-
-        public static final class CountFamily extends QExpr {
-            public final QKind countKind;
-            public final QExpr source;
-            public final QExpr element; // null for SIZE
-
-            public CountFamily(SourceSpan span, QKind countKind, QExpr source,
-                               QExpr element, OclType resultType) {
-                super(span, resultType);
-                this.countKind = countKind;
-                this.source = source;
-                this.element = element;
-            }
-
-            @Override public QKind kind() { return countKind; }
-        }
-
-        public static final class SetAlgebra extends QExpr {
-            public final org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp operator;
-            public final QExpr left;
-            public final QExpr right;
-
-            public SetAlgebra(SourceSpan span, org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp op,
-                              QExpr left, QExpr right, OclType resultType) {
-                super(span, resultType);
-                this.operator = op;
-                this.left = left;
-                this.right = right;
-            }
-
-            @Override public QKind kind() {
-                return operator == org.uet.dse.ocl2cypher.core.CoreExpr.BinaryOp.SET_UNION
-                        ? QKind.SET_UNION : QKind.SET_INTERSECTION;
-            }
         }
 
         /** Plan→Expr bridge: the unique materialization that preserves whole-bottom. */
@@ -453,8 +307,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 super(span, plan.type);
                 this.plan = plan;
             }
-
-            @Override public QKind kind() { return QKind.MATERIALIZE; }
         }
     }
 
@@ -487,8 +339,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
             this.type = Objects.requireNonNull(type, "type");
         }
 
-        public abstract QKind kind();
-
         public static final class FromCollection extends QPlan {
             public final QExpr collection;
 
@@ -496,8 +346,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 super(span, collection.type);
                 this.collection = collection;
             }
-
-            @Override public QKind kind() { return QKind.FROM_COLLECTION; }
         }
 
         public static final class ScanClass extends QPlan {
@@ -509,8 +357,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.classKey = classKey;
                 this.variable = variable;
             }
-
-            @Override public QKind kind() { return QKind.SCAN_CLASS; }
         }
 
         public static final class NavigateMany extends QPlan {
@@ -523,24 +369,14 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
             public final boolean viaAssociationClass;
             public final List<QExpr> qualifiers;
 
+            /**
+             * Forward navigation of an ordinary association to a Set; unlike the
+             * full constructor, {@code elementType} is the element type.
+             */
             public NavigateMany(SourceSpan span, QExpr source, String associationKey,
                                 String roleName, List<QExpr> qualifiers, OclType elementType) {
                 this(span, source, associationKey, roleName, qualifiers,
-                        OclType.set(elementType), false);
-            }
-
-            public NavigateMany(SourceSpan span, QExpr source, String associationKey,
-                                String roleName, List<QExpr> qualifiers, OclType collectionType,
-                                boolean reverse) {
-                this(span, source, associationKey, roleName, qualifiers, collectionType,
-                        reverse, false, false);
-            }
-
-            public NavigateMany(SourceSpan span, QExpr source, String associationKey,
-                                String roleName, List<QExpr> qualifiers, OclType collectionType,
-                                boolean reverse, boolean associationClass) {
-                this(span, source, associationKey, roleName, qualifiers, collectionType,
-                        reverse, associationClass, false);
+                        OclType.set(elementType), false, false, false);
             }
 
             public NavigateMany(SourceSpan span, QExpr source, String associationKey,
@@ -556,8 +392,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.viaAssociationClass = viaAssociationClass;
                 this.qualifiers = List.copyOf(qualifiers);
             }
-
-            @Override public QKind kind() { return QKind.NAVIGATE_MANY; }
         }
 
         public static final class Filter extends QPlan {
@@ -574,10 +408,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.predicate = predicate;
                 this.isSelect = isSelect;
             }
-
-            @Override public QKind kind() {
-                return isSelect ? QKind.FILTER_SELECT : QKind.FILTER_REJECT;
-            }
         }
 
         public static final class Collect extends QPlan {
@@ -591,8 +421,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.iterator = iterator;
                 this.body = body;
             }
-
-            @Override public QKind kind() { return QKind.COLLECT; }
         }
 
         public static final class Distinct extends QPlan {
@@ -603,8 +431,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                         ? OclType.set(source.type.elementType()) : source.type);
                 this.source = source;
             }
-
-            @Override public QKind kind() { return QKind.DISTINCT; }
         }
 
         public static final class PlanLet extends QPlan {
@@ -618,8 +444,6 @@ public sealed interface QNode permits QNode.QExpr, QNode.QPlan {
                 this.value = value;
                 this.body = body;
             }
-
-            @Override public QKind kind() { return QKind.PLAN_LET; }
         }
     }
 }
