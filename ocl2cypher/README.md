@@ -97,20 +97,45 @@ git checkout ocl2cypher
 cd ocl2cypher
 ```
 
-Mọi lệnh bên dưới chạy từ thư mục `ocl2cypher`. Build plugin, các module USE và gói phân phối USE:
+Mọi lệnh bên dưới chạy từ thư mục `ocl2cypher`. Chọn **một** trong hai cách build sau.
+
+**Cách 1 — Build đầy đủ, kèm plugin RTL.** Module `rtl` phụ thuộc `use-validator`, mà `use-validator` cần
+thư viện `kodkod:kodkod:1.0`. Thư viện này không có trên Maven Central; repository kèm sẵn file JAR ở
+`../validator/lib/kodkod.jar`. Cài file này vào kho Maven cục bộ (chỉ cần làm một lần trên mỗi máy), rồi build:
 
 ```bash
 # bash (Linux/macOS)
+mvn install:install-file -Dfile=../validator/lib/kodkod.jar -DgroupId=kodkod -DartifactId=kodkod -Dversion=1.0 -Dpackaging=jar
 mvn -f ../pom.xml -pl rtl,use-core,use-gui,ocl2cypher,use-assembly -am -Dmaven.test.skip=true install
 ```
 
 ```powershell
 # PowerShell (Windows)
+mvn install:install-file "-Dfile=..\validator\lib\kodkod.jar" "-DgroupId=kodkod" "-DartifactId=kodkod" "-Dversion=1.0" "-Dpackaging=jar"
 mvn -f ..\pom.xml -pl rtl,use-core,use-gui,ocl2cypher,use-assembly -am "-Dmaven.test.skip=true" install
 ```
 
 Kết quả phải là `BUILD SUCCESS` cho các module `use`, `use-core`, `use-gui`, `use-validator`, `rtl`,
-`OCL2Cypher`, `use-assembly` (khi đã có thư viện trong `~/.m2`, lệnh chạy khoảng nửa phút), tạo ra:
+`OCL2Cypher`, `use-assembly`. Lần đầu `use-validator` mất vài phút để tải thư viện; khi đã có thư viện
+trong `~/.m2`, lệnh chạy khoảng nửa phút.
+
+**Cách 2 — Build không cần kodkod.** OCL2Cypher chỉ phụ thuộc `use-core` và `use-gui`, nên có thể bỏ `rtl`
+khỏi danh sách module. Khi đó Maven không build `use-validator` và không cần `kodkod`. Gói USE tạo ra vẫn có
+OCL2Cypher, chỉ thiếu plugin RTL (`lib/plugins/rtl-*.jar`):
+
+```bash
+# bash (Linux/macOS)
+mvn -f ../pom.xml -pl use-core,use-gui,ocl2cypher,use-assembly -am -Dmaven.test.skip=true install
+```
+
+```powershell
+# PowerShell (Windows)
+mvn -f ..\pom.xml -pl use-core,use-gui,ocl2cypher,use-assembly -am "-Dmaven.test.skip=true" install
+```
+
+Kết quả phải là `BUILD SUCCESS` cho các module `use`, `use-core`, `use-gui`, `OCL2Cypher`, `use-assembly`.
+
+Cả hai cách đều tạo ra:
 
 ```text
 target/ocl2cypher-7.1.0.jar              plugin
@@ -492,6 +517,7 @@ $env:HOME = '/tmp'
 | Hiện tượng | Cách xử lý |
 | --- | --- |
 | Build báo sai phiên bản Java | Kiểm tra `java`, `javac`, `mvn -version` đều dùng JDK 21 trở lên |
+| Build dừng ở `use-validator`: `Could not find artifact kodkod:kodkod:jar:1.0` | Cài `../validator/lib/kodkod.jar` vào `~/.m2` (Cách 1, mục 3), hoặc build theo Cách 2 không có `rtl`. Nếu vẫn lỗi sau khi cài, xóa các file `*.lastUpdated` trong `~/.m2/repository/kodkod/kodkod/1.0/` |
 | `mvn test` lần đầu báo không tải được `surefire-junit-platform` | Lần chạy đầu cần Internet; bỏ cờ offline `-o` nếu có |
 | `bin/use: Permission denied` (bản USE giải nén từ gói cũ) | `chmod +x bin/use`, hoặc chạy `sh bin/use` |
 | Không thấy menu OCL2Cypher | Kiểm tra JAR trong `lib/plugins` của đúng bản USE đang mở, chỉ có một `ocl2cypher-*.jar`, rồi khởi động lại USE |
