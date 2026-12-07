@@ -78,11 +78,13 @@ class T6FoldTest {
                     hasFalse |= predicate == 1;
                     hasTrue |= predicate == 2;
                 }
+                // USE (ExpQuery.evalExistsOrForAll0): an undefined predicate
+                // counts as false; only an undefined source gives bottom.
                 int expected = wholeBottom
                         ? 0
                         : exists
-                                ? hasTrue ? 2 : hasBottom ? 0 : 1
-                                : hasFalse ? 1 : hasBottom ? 0 : 2;
+                                ? hasTrue ? 2 : 1
+                                : hasFalse || hasBottom ? 1 : 2;
                 QNode.QExpr fold = exists
                         ? new QNode.QExpr.Exists3(S, plan, X, predicates.get(mode))
                         : new QNode.QExpr.ForAll3(S, plan, X, predicates.get(mode));

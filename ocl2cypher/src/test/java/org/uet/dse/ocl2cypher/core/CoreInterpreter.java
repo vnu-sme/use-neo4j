@@ -497,7 +497,7 @@ public final class CoreInterpreter {
             case BOOLEAN_IMPLIES -> Boolean3.implies(left, right);
             case COLLECTION_COUNT -> {
                 if (left instanceof OclValue.BottomValue) {
-                    yield new OclValue.BottomValue(OclType.INTEGER);
+                    yield new OclValue.IntegerValue(java.math.BigInteger.ZERO);  // USE: count(undefined) = 0
                 }
                 OclValue.CollectionValue coll = (OclValue.CollectionValue) left;
                 int c = coll instanceof OclValue.SetValue sv ? collCount(sv, right)
@@ -506,13 +506,14 @@ public final class CoreInterpreter {
             }
             case COLLECTION_INCLUDES -> {
                 if (left instanceof OclValue.BottomValue) {
-                    yield new OclValue.BottomValue(OclType.BOOLEAN);
+                    yield Boolean3.FALSE;  // USE: includes on undefined = false
                 }
                 OclValue.CollectionValue coll = (OclValue.CollectionValue) left;
                 yield occurs(coll, right) ? Boolean3.TRUE : Boolean3.FALSE;
             }
-            case COLLECTION_EXCLUDES ->
-                    Boolean3.not(evalBinary(sm, sn, env,
+            case COLLECTION_EXCLUDES -> left instanceof OclValue.BottomValue
+                    ? Boolean3.FALSE  // USE: excludes on undefined = false
+                    : Boolean3.not(evalBinary(sm, sn, env,
                             new CoreExpr.Binary(b.span, CoreExpr.BinaryOp.COLLECTION_INCLUDES,
                                     b.left, b.right, OclType.BOOLEAN)));
             case COLLECTION_INCLUDES_ALL -> {
@@ -668,13 +669,16 @@ public final class CoreInterpreter {
                 if (occ == null) {
                     return new OclValue.BottomValue(OclType.BOOLEAN);
                 }
-                boolean hasBottom = false;
                 for (OclValue o : occ) {
                     Env child = env.child();
                     child.bind(it.iterator, o);
                     OclValue p = eval(sm, sn, child, it.body);
+                    // USE (ExpQuery.evalExistsOrForAll0): an undefined
+                    // predicate defaults to false for this occurrence.
                     if (p instanceof OclValue.BottomValue) {
-                        hasBottom = true;
+                        if (it.iteratorKind == CoreExpr.IteratorKind.FORALL) {
+                            return Boolean3.FALSE;
+                        }
                     } else if (it.iteratorKind == CoreExpr.IteratorKind.EXISTS
                             && Boolean3.boolOf((OclValue.BooleanValue) p)
                             == OclValue.BooleanValue.Bool3.TRUE) {
@@ -685,10 +689,8 @@ public final class CoreInterpreter {
                         return Boolean3.FALSE;
                     }
                 }
-                if (it.iteratorKind == CoreExpr.IteratorKind.EXISTS) {
-                    return hasBottom ? new OclValue.BottomValue(OclType.BOOLEAN) : Boolean3.FALSE;
-                }
-                return hasBottom ? new OclValue.BottomValue(OclType.BOOLEAN) : Boolean3.TRUE;
+                return it.iteratorKind == CoreExpr.IteratorKind.EXISTS
+                        ? Boolean3.FALSE : Boolean3.TRUE;
             }
             case SELECT, REJECT -> {
                 List<OclValue> occ = occ(sm, sn, env, it);

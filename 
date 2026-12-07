@@ -1,0 +1,688 @@
+[1mdiff --git a/Isabelle-HolIsL/README.md b/Isabelle-HolIsL/README.md[m
+[1mindex 788f32b7..23eb52c6 100644[m
+[1m--- a/Isabelle-HolIsL/README.md[m
+[1m+++ b/Isabelle-HolIsL/README.md[m
+[36m@@ -9,6 +9,8 @@[m [mreturns exactly the objects that violate the source invariant.[m
+ | Path | Content |[m
+ | --- | --- |[m
+ | [`isabelle_stage1/`](isabelle_stage1) | The Isabelle session `UML_OCL_Graph_Verification` (16 theories, declared in [`ROOT`](isabelle_stage1/ROOT)) and its [technical notes](isabelle_stage1/README.md) |[m
+[32m+[m[32m| [`isabelle_stage1/independent/`](isabelle_stage1/independent) | Supplementary child session `UML_OCL_Graph_Verification_Independent` (2 theories, beyond the 16-theory development described in the thesis): correctness against a source semantics that reads the UML snapshot directly (`ocl_cypher_correct_independent`, `transformation_correct_independent`, attribute rule R3) |[m
+[32m+[m[32m| [`isabelle_stage1/cypher/`](isabelle_stage1/cypher) | Supplementary child session `UML_OCL_Graph_Verification_Cypher` (9 theories, beyond the thesis development): a Cypher semantics of its own (null, three-valued logic, CASE, list comprehensions, `any`/`all`, maps, `COLLECT` subqueries) and the tagged encoding of the Java realizer, with correctness of that encoding on the built graph (`tagged_cypher_correct`); see section 8 |[m
+ | [`usemodel/`](usemodel) | LaTeX sources of the accompanying paper (`main.tex`, `paper.tex`, `formal.tex`) and the USE models used as examples (`ER.use`, `REL.use`, `families.use`, `persons.use`) |[m
+ [m
+ Generated Isabelle heaps, logs and LaTeX outputs are not tracked; they are rebuilt locally.[m
+[36m@@ -155,3 +157,72 @@[m [mtests and casts, `isUnique`, set operations and more numeric operations), repres[m
+ undefined values with tagged Cypher values, certifies INT64/binary64 ranges, prints[m
+ query text and runs it on Neo4j. Those parts are checked by tests and experiments,[m
+ not by these proofs; see section 10.5 of the [tool README](../ocl2cypher/README.md#105-phạm-vi-chứng-minh-và-hiện-thực).[m
+[32m+[m
+[32m+[m[32m## 8. Cypher semantics with null and the tagged encoding[m
+[32m+[m
+[32m+[m[32mThe restricted Cypher AST of the main session is evaluated by `eval_cy_expr`,[m
+[32m+[m[32mwhich uses the same value domain as OCL (`SUndefined`, two-valued Booleans). It[m
+[32m+[m[32mproves that compilation preserves values, but it does not model how Neo4j[m
+[32m+[m[32mevaluates the query text. The child session `UML_OCL_Graph_Verification_Cypher`[m
+[32m+[m[32m(directory `isabelle_stage1/cypher/`) closes that gap for the encoding the Java[m
+[32m+[m[32mtool actually generates:[m
+[32m+[m
+[32m+[m[32m```bash[m
+[32m+[m[32misabelle build -v -d isabelle_stage1 UML_OCL_Graph_Verification_Cypher[m
+[32m+[m[32mgrep -nE '\bsorry\b|\boops\b|axiomatization' isabelle_stage1/cypher/*.thy   # prints nothing[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32m| Theory | Content |[m
+[32m+[m[32m| --- | --- |[m
+[32m+[m[32m| `CypherNull` | Cypher values with `null`, and an evaluator `cx_eval` with Cypher's own rules: null propagation of `=`/`<>`/`<`/arithmetic, Kleene `AND`/`OR`/`NOT`/`XOR`, `CASE` (a null condition falls through), property access on null and on missing keys, list comprehensions (a null `WHERE` drops the element), three-valued `any`/`all`, integer `/` and `%` truncating toward zero, Integer/Float comparison, `COLLECT` subqueries over a property graph, and a `MATCH … WITH … WHERE … RETURN` validation query `cx_run` |[m
+[32m+[m[32m| `TaggedRealization` | `tr`: the rules of the Java realizer (`Realization`, `ScalarRealization`, `CollectionRealization`, `NavigationRealization`) written as `cx_expr`. Undefined values are maps `{__oclBottom, __oclType, __oclValue}` and collections carry `__oclItems`. The query keeps a row when `__oclBottom = true OR __oclValue = false` |[m
+[32m+[m[32m| `TaggedValues` | Relation `Rv` between OCL values and tagged Cypher values (collections up to permutation); evaluation of the tag builders; string order, integer division and atomic tagged equality agree with OCL |[m
+[32m+[m[32m| `TaggedOperators` | Correctness of every unary and binary operator rule, including membership, counting and collection equality |[m
+[32m+[m[32m| `TaggedGraph` | Locale `tagged_graph` (the graph assumptions); correctness of attribute access, navigation, `allInstances` and the iterator plans |[m
+[32m+[m[32m| `TaggedCorrectness` | `tr_correct` (by induction on the OCL expression) and `query_correct` for any graph that satisfies `tagged_graph` |[m
+[32m+[m[32m| `TaggedEndToEnd` | `build_tagged_graph`: the graph `build Sigma M S` of an admissible model and snapshot satisfies `tagged_graph`. `tagged_cypher_correct`: `cx_run omega (build Sigma M S) q = Some (CVStr ` native_ocl_violations M S I)` for every invariant compiled by `tagged_compile` |[m
+[32m+[m[32m| `JavaRules` | The former Java rules for (J1) quantifiers and (J2) `includes`/`excludes`/`count` on an undefined collection, and concrete inputs on which they give a different verdict from USE (both rules are now fixed in Java) |[m
+[32m+[m[32m| `TaggedExample` | The Branch–Employee invariant `manager_salary_dominates` passes `tagged_compile`; the tagged query on the built graph returns `{CVStr ''oneBranch''}` for every row order (`example_tagged_query_result`) |[m
+[32m+[m
+[32m+[m[32mThe result is stated against `native_ocl_violations` of the Independent[m
+[32m+[m[32msession, which reads the UML snapshot directly. Rows of `COLLECT` subqueries[m
+[32m+[m[32mcome in an arbitrary order `omega` (any enumeration of the multiset of rows),[m
+[32m+[m[32mso collections are compared up to permutation.[m
+[32m+[m
+[32m+[m[32mDifferences between `tr` and the Java text are listed in the header of[m
+[32m+[m[32m`TaggedRealization.thy`:[m
+[32m+[m
+[32m+[m[32m- (J1) When no predicate decides a `forAll`/`exists` and some predicate is[m
+[32m+[m[32m  undefined, the Java realizer returned undefined while USE returns false.[m
+[32m+[m[32m- (J2) `includes`/`excludes`/`count` on an undefined collection: the Java[m
+[32m+[m[32m  realizer returned undefined while USE returns false/false/0.[m
+[32m+[m[32m- Both were found by this formalization and are now fixed in the Java realizer,[m
+[32m+[m[32m  which generates the same `CASE` layout as `tr`. The test oracles (`OclOps`,[m
+[32m+[m[32m  `CoreInterpreter`) were corrected too. The regression test[m
+[32m+[m[32m  `UndefinedPredicateAndSourceAlignmentTest` checks five invariants against the[m
+[32m+[m[32m  real USE evaluator, and against Neo4j when `OCL2CYPHER_RUN_ALIGNMENT_E2E=true`.[m
+[32m+[m[32m- (J3) To-one navigation: `tr` collects target ids with `DISTINCT`. This only[m
+[32m+[m[32m  matters for snapshots that violate their multiplicities.[m
+[32m+[m[32m- (J4) Graph shape: patterns read the graph produced by `build` (labels, node[m
+[32m+[m[32m  properties, one relationship per link). The physical Neo4j layout of the[m
+[32m+[m[32m  tool is not modelled.[m
+[32m+[m[32m- (J5) Inlining, plan fusion and fresh-name generation are not reproduced.[m
+[32m+[m
+[32m+[m[32m`JavaRules.thy` shows that the former J1 and J2 rules were wrong: for `not (Set{1}->exists(x | p))`[m
+[32m+[m[32mwith a predicate `p` that is undefined, and for `not (c->excludes(1))` with an[m
+[32m+[m[32mundefined collection `c`, USE reports no violation, while the Java rules report[m
+[32m+[m[32mone. These are expression-level counterexamples, not a full model and snapshot.[m
+[32m+[m[32mThe header of `TaggedRealization.thy` also lists two smaller differences that do[m
+[32m+[m[32mnot change any verdict: (J6) Java inserts `toFloat` for mixed Integer/Real[m
+[32m+[m[32mcomparison and arithmetic, where Cypher promotes the operands itself; (J7) Java[m
+[32m+[m[32mrequires INT64/binary64 certificates and folds constant `div`/`mod`, which[m
+[32m+[m[32m`tagged_compile` does not model. The other limits of this session are:[m
+[32m+[m
+[32m+[m[32m- Integers and Floats are mathematical (HOL `int`/`real`): no 64-bit overflow[m
+[32m+[m[32m  and no IEEE rounding, NaN or infinity. Characters are 8-bit.[m
+[32m+[m[32m- Attributes are typed node properties; the tool's text-slot encoding and its[m
+[32m+[m[32m  decoding (`toInteger`, `toFloat`) are not modelled (J4).[m
+[32m+[m[32m- The profile `cy_profile` excludes equality between two collections of Reals.[m
+[32m+[m[32m  On the OCL side an Integer element and an equal Real element are different,[m
+[32m+[m[32m  while the tagged encoding stores a Real-typed Integer as a float.[m
+[41m+[m
+[1mdiff --git a/Isabelle-HolIsL/isabelle_stage1/Compile.thy b/Isabelle-HolIsL/isabelle_stage1/Compile.thy[m
+[1mindex 2424d925..5d7ae9b2 100644[m
+[1m--- a/Isabelle-HolIsL/isabelle_stage1/Compile.thy[m
+[1m+++ b/Isabelle-HolIsL/isabelle_stage1/Compile.thy[m
+[36m@@ -8,11 +8,15 @@[m [mtext \<open>[m
+   Compilation succeeds only across the complete admission boundary:[m
+ [m
+     1. M conforms to MM_Class;[m
+[31m-    2. every OCL invariant in M is well typed/resolvable against M and belongs[m
+[31m-       to the published supported_expr profile;[m
+[31m-    3. Sigma is a well-formed representation specification for M;[m
+[31m-    4. Front resolves the selected invariant;[m
+[31m-    5. lower_invariant generates the graph-query AST.[m
+[32m+[m[32m    2. Sigma is a well-formed representation specification for M and the[m
+[32m+[m[32m       builder supports every attribute of M;[m
+[32m+[m[32m    3. Front resolves the selected invariant, i.e. the selected invariant is[m
+[32m+[m[32m       well typed/resolvable against M and belongs to the supported_expr[m
+[32m+[m[32m       profile (invariant_wf M I);[m
+[32m+[m[32m    4. lower_invariant generates the graph-query AST.[m
+[32m+[m
+[32m+[m[32m  Admission is per invariant: an unsupported invariant elsewhere in M does not[m
+[32m+[m[32m  block compilation of a supported one.[m
+ [m
+   In particular, an OCL expression that merely parses but references the wrong[m
+   attribute/role/class cannot be compiled.[m
+[36m@@ -21,7 +25,7 @@[m [mtext \<open>[m
+ [m
+ definition compiler_admissible :: "rep_spec \<Rightarrow> ocl_model \<Rightarrow> bool" where[m
+   "compiler_admissible \<Sigma> M \<longleftrightarrow>[m
+[31m-     ocl_model_conforms M \<and>[m
+[32m+[m[32m     model_conforms MM_Class M \<and>[m
+      rep_spec_wf \<Sigma> M \<and>[m
+      builder_supported_model M"[m
+ [m
+[36m@@ -52,10 +56,8 @@[m [mproof -[m
+   from assms have "compiler_admissible \<Sigma> M"[m
+     unfolding compile_invariant_def[m
+     by (auto split: if_splits option.splits)[m
+[31m-  hence "ocl_model_conforms M"[m
+[31m-    unfolding compiler_admissible_def by blast[m
+   then show ?thesis[m
+[31m-    using ocl_model_conforms_model by blast[m
+[32m+[m[32m    unfolding compiler_admissible_def by blast[m
+ qed[m
+ [m
+ lemma compile_success_rep_spec_wf:[m
+[36m@@ -206,10 +208,50 @@[m [mproof -[m
+     using ocl_model_conforms_invariant assms(1,4) by blast[m
+   hence "\<exists>CI. front M I = Some CI"[m
+     unfolding front_def by simp[m
+[32m+[m[32m  moreover have "model_conforms MM_Class M"[m
+[32m+[m[32m    using ocl_model_conforms_model assms(1) by blast[m
+[32m+[m[32m  ultimately show ?thesis[m
+[32m+[m[32m    using assms(2,3) unfolding compile_invariant_def compiler_admissible_def by auto[m
+[32m+[m[32mqed[m
+[32m+[m
+[32m+[m[32mtext \<open>[m
+[32m+[m[32m  Per-invariant totality: only the selected invariant has to be well formed[m
+[32m+[m[32m  and supported; other invariants of M are irrelevant.[m
+[32m+[m[32m\<close>[m
+[32m+[m
+[32m+[m[32mlemma compile_total_on_wf_invariant:[m
+[32m+[m[32m  assumes "model_conforms MM_Class M"[m
+[32m+[m[32m      and "rep_spec_wf \<Sigma> M"[m
+[32m+[m[32m      and "builder_supported_model M"[m
+[32m+[m[32m      and "invariant_wf M I"[m
+[32m+[m[32m  shows "\<exists>q. compile_invariant \<Sigma> M I = Some q"[m
+[32m+[m[32mproof -[m
+[32m+[m[32m  have "\<exists>CI. front M I = Some CI"[m
+[32m+[m[32m    using assms(4) unfolding front_def by simp[m
+   then show ?thesis[m
+     using assms(1,2,3) unfolding compile_invariant_def compiler_admissible_def by auto[m
+ qed[m
+ [m
+[32m+[m[32mlemma compile_succeeds_iff:[m
+[32m+[m[32m  "(\<exists>q. compile_invariant \<Sigma> M I = Some q) \<longleftrightarrow>[m
+[32m+[m[32m     model_conforms MM_Class M \<and> rep_spec_wf \<Sigma> M \<and>[m
+[32m+[m[32m     builder_supported_model M \<and> invariant_wf M I"[m
+[32m+[m[32mproof[m
+[32m+[m[32m  assume "\<exists>q. compile_invariant \<Sigma> M I = Some q"[m
+[32m+[m[32m  then obtain q where Q: "compile_invariant \<Sigma> M I = Some q" by blast[m
+[32m+[m[32m  have A: "compiler_admissible \<Sigma> M"[m
+[32m+[m[32m    using Q unfolding compile_invariant_def by (auto split: if_splits)[m
+[32m+[m[32m  show "model_conforms MM_Class M \<and> rep_spec_wf \<Sigma> M \<and>[m
+[32m+[m[32m        builder_supported_model M \<and> invariant_wf M I"[m
+[32m+[m[32m    using A compile_success_invariant_wf[OF Q][m
+[32m+[m[32m    unfolding compiler_admissible_def by blast[m
+[32m+[m[32mnext[m
+[32m+[m[32m  assume "model_conforms MM_Class M \<and> rep_spec_wf \<Sigma> M \<and>[m
+[32m+[m[32m          builder_supported_model M \<and> invariant_wf M I"[m
+[32m+[m[32m  then show "\<exists>q. compile_invariant \<Sigma> M I = Some q"[m
+[32m+[m[32m    using compile_total_on_wf_invariant by blast[m
+[32m+[m[32mqed[m
+[32m+[m
+ definition generated_queries :: "rep_spec \<Rightarrow> ocl_model \<Rightarrow> graph_query set" where[m
+   "generated_queries \<Sigma> M = snd ` compile_all \<Sigma> M"[m
+ [m
+[1mdiff --git a/Isabelle-HolIsL/isabelle_stage1/Example.thy b/Isabelle-HolIsL/isabelle_stage1/Example.thy[m
+[1mindex c946fee5..b87d74b3 100644[m
+[1m--- a/Isabelle-HolIsL/isabelle_stage1/Example.thy[m
+[1m+++ b/Isabelle-HolIsL/isabelle_stage1/Example.thy[m
+[36m@@ -174,7 +174,7 @@[m [mlemma example_invariant_well_typed:[m
+   by (simp add: invariant_wf_def manager_salary_dominates_def[m
+       navigation_resolves_def resolved_navigation_def attribute_resolves_def[m
+       resolved_attribute_def employee_association_def manager_association_def[m
+[31m-      salary_attribute_def numeric_operands_def)[m
+[32m+[m[32m      salary_attribute_def comparable_operands_def numeric_operands_def)[m
+ [m
+ lemma example_model_admissible:[m
+   "ocl_model_conforms example_model"[m
+[1mdiff --git a/Isabelle-HolIsL/isabelle_stage1/OCL.thy b/Isabelle-HolIsL/isabelle_stage1/OCL.thy[m
+[1mindex 68748e2f..d5d483af 100644[m
+[1m--- a/Isabelle-HolIsL/isabelle_stage1/OCL.thy[m
+[1m+++ b/Isabelle-HolIsL/isabelle_stage1/OCL.thy[m
+[36m@@ -370,7 +370,7 @@[m [mtext \<open>[m
+   supported_expr is the single profile predicate used for compilation claims.[m
+   infer_type remains the ordinary model-dependent type checker; this predicate[m
+   additionally excludes constructors or operand domains for which the current[m
+[31m-  semantic layer is intentionally incomplete (Real sum and String ordering).[m
+[32m+[m[32m  semantic layer is intentionally incomplete (Real sum).[m
+ \<close>[m
+ [m
+ definition numeric_operands ::[m
+[36m@@ -380,6 +380,12 @@[m [mdefinition numeric_operands ::[m
+         (Some ta, Some tb) \<Rightarrow> numeric_result ta tb \<noteq> None[m
+       | _ \<Rightarrow> False)"[m
+ [m
+[32m+[m[32mdefinition comparable_operands ::[m
+[32m+[m[32m  "ocl_model \<Rightarrow> cname \<Rightarrow> type_env \<Rightarrow> ocl_expr \<Rightarrow> ocl_expr \<Rightarrow> bool" where[m
+[32m+[m[32m  "comparable_operands M C \<Gamma> a b =[m
+[32m+[m[32m     (numeric_operands M C \<Gamma> a b \<or>[m
+[32m+[m[32m      (infer_type M C \<Gamma> a = Some OTString \<and> infer_type M C \<Gamma> b = Some OTString))"[m
+[32m+[m
+ fun supported_expr ::[m
+   "ocl_model \<Rightarrow> cname \<Rightarrow> type_env \<Rightarrow> ocl_expr \<Rightarrow> bool" where[m
+   "supported_expr M C \<Gamma> (OBool b) = True"[m
+[36m@@ -430,10 +436,10 @@[m [mfun supported_expr ::[m
+ | "supported_expr M C \<Gamma> (OBinary op a b) =[m
+      (supported_expr M C \<Gamma> a \<and> supported_expr M C \<Gamma> b \<and>[m
+       (case op of[m
+[31m-         BLt \<Rightarrow> numeric_operands M C \<Gamma> a b[m
+[31m-       | BLe \<Rightarrow> numeric_operands M C \<Gamma> a b[m
+[31m-       | BGt \<Rightarrow> numeric_operands M C \<Gamma> a b[m
+[31m-       | BGe \<Rightarrow> numeric_operands M C \<Gamma> a b[m
+[32m+[m[32m         BLt \<Rightarrow> comparable_operands M C \<Gamma> a b[m
+[32m+[m[32m       | BLe \<Rightarrow> comparable_operands M C \<Gamma> a b[m
+[32m+[m[32m       | BGt \<Rightarrow> comparable_operands M C \<Gamma> a b[m
+[32m+[m[32m       | BGe \<Rightarrow> comparable_operands M C \<Gamma> a b[m
+        | BAdd \<Rightarrow> numeric_operands M C \<Gamma> a b[m
+        | BSub \<Rightarrow> numeric_operands M C \<Gamma> a b[m
+        | BMul \<Rightarrow> numeric_operands M C \<Gamma> a b[m
+[36m@@ -489,7 +495,12 @@[m [mlemma unsupported_sum_real:[m
+ lemma real_comparison_supported:[m
+   "supported_expr M C \<Gamma> (OBinary BLt (OReal 2) (OReal 3)) \<and>[m
+    infer_type M C \<Gamma> (OBinary BLt (OReal 2) (OReal 3)) = Some OTBool"[m
+[31m-  by (simp add: numeric_operands_def)[m
+[32m+[m[32m  by (simp add: comparable_operands_def numeric_operands_def)[m
+[32m+[m
+[32m+[m[32mlemma string_comparison_supported:[m
+[32m+[m[32m  "supported_expr M C \<Gamma> (OBinary BLt (OString ''a'') (OString ''b'')) \<and>[m
+[32m+[m[32m   infer_type M C \<Gamma> (OBinary BLt (OString ''a'') (OString ''b'')) = Some OTBool"[m
+[32m+[m[32m  by (simp add: comparable_operands_def)[m
+ [m
+ lemma mixed_real_arithmetic_supported:[m
+   "supported_expr M C \<Gamma> (OBinary BAdd (OInt 2) (OReal 3)) \<and>[m
+[1mdiff --git a/Isabelle-HolIsL/isabelle_stage1/OclSourceExamples.thy b/Isabelle-HolIsL/isabelle_stage1/OclSourceExamples.thy[m
+[1mindex d9e1229f..d367826a 100644[m
+[1m--- a/Isabelle-HolIsL/isabelle_stage1/OclSourceExamples.thy[m
+[1m+++ b/Isabelle-HolIsL/isabelle_stage1/OclSourceExamples.thy[m
+[36m@@ -25,7 +25,7 @@[m [mlemma source_filtered_sum_negative_duplicates:[m
+   "eval_ocl M C source_test_types A N X s[m
+      (source_test_values [SInt (-2), SInt (-2), SInt 3]) source_filtered_sum = SInt (-2)"[m
+   by (simp add: source_test_types_def source_test_values_def source_filtered_sum_def[m
+[31m-      ocl_eval_collection_def sem_num_compare_def sem_num_arith_def)[m
+[32m+[m[32m      ocl_eval_collection_def sem_compare_def sem_num_compare_def sem_num_arith_def)[m
+ [m
+ lemma source_filtered_sum_resolved_value:[m
+   "eval_core A N X s (source_test_values [SInt (-2), SInt (-2), SInt 3])[m
+[1mdiff --git a/Isabelle-HolIsL/isabelle_stage1/README.md b/Isabelle-HolIsL/isabelle_stage1/README.md[m
+[1mindex e06c04e8..6317a8b8 100644[m
+[1m--- a/Isabelle-HolIsL/isabelle_stage1/README.md[m
+[1m+++ b/Isabelle-HolIsL/isabelle_stage1/README.md[m
+[36m@@ -82,8 +82,9 @@[m [mexpression satisfies the published supported profile[m
+ [m
+ `supported_expr M C Gamma e` is the single profile predicate used by the[m
+ compiler claims. It admits mathematical Real values, including mixed[m
+[31m-Integer/Real arithmetic and comparisons. It excludes String ordering, while[m
+[31m-`sum` is admitted only for Set(Integer) and Bag(Integer); the collection[m
+[32m+[m[32mInteger/Real arithmetic and comparisons, and String ordering (`<`, `<=`, `>`,[m
+[32m+[m[32m`>=` on two String operands, lexicographic on character codes via[m
+[32m+[m[32m`ocl_str_less`/`sem_compare`; HOL `char` is 8-bit). `sum` is admitted only for Set(Integer) and Bag(Integer); the collection[m
+ semantic value does not retain an element type for an empty Real collection.[m
+ The surface AST also includes `xor`, `reject`, Integer `div`/`mod`, and[m
+ `count`/`includes`/`excludes`. `isUnique` and surface `null`/`invalid` literals[m
+[36m@@ -120,7 +121,8 @@[m [mchecks link-ID uniqueness and the constraints imposed by unique ends.[m
+ Existing record literals therefore need explicit values for these new fields.[m
+ [m
+ Integers and Reals remain mathematical domains. Comparisons with USE must[m
+[31m-stay within the selected runtime's numeric range; the formal arithmetic[m
+[32m+[m[32mstay within the selected runtime's numeric range (USE 7.1.1 Integer is a[m
+[32m+[m[32m32-bit Java `int` that wraps on overflow; Neo4j integers are 64-bit); the formal arithmetic[m
+ theorems do not establish machine-overflow behavior. The Cypher text backend,[m
+ the parser pipeline and the tagged-value representation belong to the Java[m
+ tool in `../../ocl2cypher` and are checked there by tests, not by these proofs.[m
+[36m@@ -131,7 +133,10 @@[m [mThe full model is accepted by:[m
+ ocl_model_conforms M[m
+ ```[m
+ [m
+[31m-which combines structural class-model conformance with validity of every OCL invariant.[m
+[32m+[m[32mwhich combines structural class-model conformance with validity of every OCL[m
+[32m+[m[32minvariant. The compiler itself does not require it (admission is per[m
+[32m+[m[32minvariant, see below); only the whole-model totality lemmas[m
+[32m+[m[32m(`compile_total_on_admitted_invariant`, `admitted_model_generates_*`) assume it.[m
+ [m
+ ## Compiler[m
+ [m
+[36m@@ -144,6 +149,13 @@[m [mA successful result is an actually generated query AST. `None` is rejection.[m
+ [m
+ The compiler additionally requires the same representation contract `Sigma` used by the snapshot builder and requires `builder_supported_model M`, so it cannot compile an OCL query for source data that the graph builder does not represent.[m
+ [m
+[32m+[m[32mAdmission is per invariant: `compiler_admissible Sigma M` is[m
+[32m+[m[32m`model_conforms MM_Class M`, `rep_spec_wf Sigma M` and[m
+[32m+[m[32m`builder_supported_model M`, while the selected invariant must satisfy[m
+[32m+[m[32m`invariant_wf M I` (checked by `front`). An unsupported invariant elsewhere in[m
+[32m+[m[32m`M` does not block compilation of a supported one; see[m
+[32m+[m[32m`compile_total_on_wf_invariant` and `compile_succeeds_iff` in `Compile.thy`.[m
+[32m+[m
+ ## Direct source and Cypher evaluation[m
+ [m
+ `OclSourceSemantics.thy` defines `eval_ocl` by recursion over `ocl_expr`.[m
+[36m@@ -301,6 +313,27 @@[m [mRun the complete session from the parent directory (`Isabelle-HolIsL`) with:[m
+ isabelle build -v -d isabelle_stage1 UML_OCL_Graph_Verification[m
+ ```[m
+ [m
+[32m+[m[32mThe strengthened results live in the child session[m
+[32m+[m[32m`UML_OCL_Graph_Verification_Independent` (directory `independent/`):[m
+[32m+[m
+[32m+[m[32m```bash[m
+[32m+[m[32misabelle build -v -d isabelle_stage1 UML_OCL_Graph_Verification_Independent[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32m`independent/IndependentSource.thy` defines a source semantics that reads the[m
+[32m+[m[32msnapshot directly (slot values, link endpoints, subclass-closed instances; no[m
+[32m+[m[32m`Sigma`, no `build`), proves the bridge lemmas (attribute rule R3[m
+[32m+[m[32m`build_attribute_property_is_slot_value` and `snapshot_attr_observation_native`,[m
+[32m+[m[32mwhich use injectivity of the property-key map and the id-key condition;[m
+[32m+[m[32m`snapshot_nav_observation_native`, which uses injectivity of the[m
+[32m+[m[32mrelationship-type map; `snapshot_scan_observation_native`, which uses[m
+[32m+[m[32minjectivity of the class-label map), plus the congruence lemma[m
+[32m+[m[32m`eval_ocl_observation_congruence`, and proves[m
+[32m+[m[32m`ocl_cypher_correct_independent` and `transformation_correct_independent`.[m
+[32m+[m[32m`independent/IndependentExample.thy` computes the violation set of the example[m
+[32m+[m[32minvariant directly from the snapshot (`{''oneBranch''}`) and shows the[m
+[32m+[m[32mcompiled Cypher AST returns exactly that set.[m
+[32m+[m
+ Open the example interactively with:[m
+ [m
+ ```bash[m
+[36m@@ -359,3 +392,28 @@[m [mmissing obligations of these theorems.[m
+   `cypher_result_ids` of `cq` equal `snapshot_ocl_violations Sigma M S I`.[m
+ [m
+ These are the theorems cited as the final correctness result of the tool.[m
+[32m+[m
+[32m+[m[32m## Cypher semantics with null (child session `UML_OCL_Graph_Verification_Cypher`)[m
+[32m+[m
+[32m+[m[32m`eval_cy_expr` above evaluates the restricted Cypher AST over the OCL value[m
+[32m+[m[32mdomain. The child session in `cypher/` adds a separate Cypher semantics[m
+[32m+[m[32m(`CypherNull.thy`, evaluator `cx_eval`, query runner `cx_run`) with `null`,[m
+[32m+[m[32mthree-valued logic and the other Cypher rules. It formalizes the tagged encoding[m
+[32m+[m[32mgenerated by the Java realizer (`TaggedRealization.thy`, function `tr`) and[m
+[32m+[m[32mproves:[m
+[32m+[m
+[32m+[m[32m- `tr_correct` (`TaggedCorrectness.thy`, built on `TaggedValues`, `TaggedOperators`, `TaggedGraph`): for every expression accepted by[m
+[32m+[m[32m  `infer_type`, `supported_expr` and `cy_profile`, and every environment[m
+[32m+[m[32m  related by `Rv`, `cx_eval` of `tr … e` succeeds. Its result is related by[m
+[32m+[m[32m  `Rv T` to `eval_ocl` of `e` over the graph observations.[m
+[32m+[m[32m- `query_correct`: the tagged validation query returns exactly the ids of the[m
+[32m+[m[32m  scanned nodes whose OCL value is not `true`.[m
+[32m+[m[32m- `tagged_cypher_correct` (`TaggedEndToEnd.thy`): on `build Sigma M S` with[m
+[32m+[m[32m  `build_admissible Sigma M S`, the query compiled by `tagged_compile` returns[m
+[32m+[m[32m  `CVStr ` native_ocl_violations M S I`.[m
+[32m+[m
+[32m+[m[32mDeviations from the Java text (J1–J5) and the numeric abstraction are listed in[m
+[32m+[m[32mthe header of `cypher/TaggedRealization.thy` and next to `cy_div` in[m
+[32m+[m[32m`cypher/CypherNull.thy`. `cypher/JavaRules.thy` proves that the former Java rules[m
+[32m+[m[32mfor J1 and J2 changed the verdict. Both are now fixed in the Java realizer. See also section 8 of [`../README.md`](../README.md).[m
+[41m+[m
+[1mdiff --git a/Isabelle-HolIsL/isabelle_stage1/ROOT b/Isabelle-HolIsL/isabelle_stage1/ROOT[m
+[1mindex 3f4f746f..53e548e6 100644[m
+[1m--- a/Isabelle-HolIsL/isabelle_stage1/ROOT[m
+[1m+++ b/Isabelle-HolIsL/isabelle_stage1/ROOT[m
+[36m@@ -16,3 +16,24 @@[m [msession UML_OCL_Graph_Verification = HOL +[m
+     OclCypherCorrectness[m
+     Example[m
+     OclSourceExamples[m
+[32m+[m
+[32m+[m[32msession UML_OCL_Graph_Verification_Independent in independent = UML_OCL_Graph_Verification +[m
+[32m+[m[32m  description "Strengthened correctness: the source side reads the UML snapshot directly (no Sigma, no build)."[m
+[32m+[m[32m  theories[m
+[32m+[m[32m    IndependentSource[m
+[32m+[m[32m    IndependentExample[m
+[32m+[m
+[32m+[m[32msession UML_OCL_Graph_Verification_Cypher in cypher = UML_OCL_Graph_Verification_Independent +[m
+[32m+[m[32m  description "Cypher semantics with null and the tagged (Java-style) realization of OCL into Cypher."[m
+[32m+[m[32m  sessions[m
+[32m+[m[32m    "HOL-Library"[m
+[32m+[m[32m  theories[m
+[32m+[m[32m    CypherNull[m
+[32m+[m[32m    TaggedRealization[m
+[32m+[m[32m    TaggedValues[m
+[32m+[m[32m    TaggedOperators[m
+[32m+[m[32m    TaggedGraph[m
+[32m+[m[32m    TaggedCorrectness[m
+[32m+[m[32m    TaggedEndToEnd[m
+[32m+[m[32m    JavaRules[m
+[32m+[m[32m    TaggedExample[m
+[1mdiff --git a/Isabelle-HolIsL/isabelle_stage1/Semantics.thy b/Isabelle-HolIsL/isabelle_stage1/Semantics.thy[m
+[1mindex b6e5885c..3eafbc3e 100644[m
+[1m--- a/Isabelle-HolIsL/isabelle_stage1/Semantics.thy[m
+[1m+++ b/Isabelle-HolIsL/isabelle_stage1/Semantics.thy[m
+[36m@@ -67,6 +67,27 @@[m [mdefinition sem_num_compare ::[m
+         (Some x, Some y) \<Rightarrow> SBool (f x y)[m
+       | _ \<Rightarrow> SUndefined)"[m
+ [m
+[32m+[m[32mtext \<open>[m
+[32m+[m[32m  String ordering is lexicographic on character codes, as in USE (Java[m
+[32m+[m[32m  String.compareTo) for the characters representable by HOL char.  A proper[m
+[32m+[m[32m  prefix is smaller than the longer string.  That the Neo4j backend orders[m
+[32m+[m[32m  strings the same way is an assumption about the backend, not proved here.[m
+[32m+[m[32m\<close>[m
+[32m+[m
+[32m+[m[32mfun ocl_str_less :: "string \<Rightarrow> string \<Rightarrow> bool" where[m
+[32m+[m[32m  "ocl_str_less [] ys = (ys \<noteq> [])"[m
+[32m+[m[32m| "ocl_str_less (x#xs) [] = False"[m
+[32m+[m[32m| "ocl_str_less (x#xs) (y#ys) =[m
+[32m+[m[32m     ((of_char x :: nat) < of_char y \<or> (x = y \<and> ocl_str_less xs ys))"[m
+[32m+[m
+[32m+[m[32mdefinition sem_compare ::[m
+[32m+[m[32m  "(real \<Rightarrow> real \<Rightarrow> bool) \<Rightarrow> (string \<Rightarrow> string \<Rightarrow> bool) \<Rightarrow>[m
+[32m+[m[32m   sem_value \<Rightarrow> sem_value \<Rightarrow> sem_value" where[m
+[32m+[m[32m  "sem_compare f g a b =[m
+[32m+[m[32m     (case (a, b) of[m
+[32m+[m[32m        (SString x, SString y) \<Rightarrow> SBool (g x y)[m
+[32m+[m[32m      | _ \<Rightarrow> sem_num_compare f a b)"[m
+[32m+[m
+ definition sem_num_arith ::[m
+   "(int \<Rightarrow> int \<Rightarrow> int) \<Rightarrow>[m
+    (real \<Rightarrow> real \<Rightarrow> real) \<Rightarrow>[m
+[36m@@ -157,13 +178,13 @@[m [mprimrec sem_binary :: "ocl_binop \<Rightarrow> sem_value \<Rightarrow> sem_value[m
+      (case a of SCollection xs \<Rightarrow> SBool (sem_occurrences xs b = 0)[m
+       | _ \<Rightarrow> SBool False)"[m
+ | "sem_binary BLt a b =[m
+[31m-     sem_num_compare (\<lambda>x y. x < y) a b"[m
+[32m+[m[32m     sem_compare (\<lambda>x y. x < y) (\<lambda>x y. ocl_str_less x y) a b"[m
+ | "sem_binary BLe a b =[m
+[31m-     sem_num_compare (\<lambda>x y. x \<le> y) a b"[m
+[32m+[m[32m     sem_compare (\<lambda>x y. x \<le> y) (\<lambda>x y. \<not> ocl_str_less y x) a b"[m
+ | "sem_binary BGt a b =[m
+[31m-     sem_num_compare (\<lambda>x y. x > y) a b"[m
+[32m+[m[32m     sem_compare (\<lambda>x y. x > y) (\<lambda>x y. ocl_str_less y x) a b"[m
+ | "sem_binary BGe a b =[m
+[31m-     sem_num_compare (\<lambda>x y. x \<ge> y) a b"[m
+[32m+[m[32m     sem_compare (\<lambda>x y. x \<ge> y) (\<lambda>x y. \<not> ocl_str_less x y) a b"[m
+ | "sem_binary BAdd a b =[m
+      sem_num_arith (\<lambda>x y. x + y) (\<lambda>x y. x + y) a b"[m
+ | "sem_binary BSub a b =[m
+[36m@@ -235,7 +256,19 @@[m [mlemma bag_equality_counts_duplicates:[m
+ [m
+ lemma mixed_numeric_order:[m
+   "sem_binary BLt (SInt 2) (SReal 3) = SBool True"[m
+[31m-  by (simp add: sem_num_compare_def)[m
+[32m+[m[32m  by (simp add: sem_compare_def sem_num_compare_def)[m
+[32m+[m
+[32m+[m[32mlemma string_order_lexicographic:[m
+[32m+[m[32m  "sem_binary BLt (SString ''abc'') (SString ''abd'') = SBool True"[m
+[32m+[m[32m  "sem_binary BLt (SString ''ab'') (SString ''abc'') = SBool True"[m
+[32m+[m[32m  "sem_binary BGe (SString ''b'') (SString ''abc'') = SBool True"[m
+[32m+[m[32m  "sem_binary BLe (SString ''abc'') (SString ''abc'') = SBool True"[m
+[32m+[m[32m  by (simp_all add: sem_compare_def)[m
+[32m+[m
+[32m+[m[32mlemma string_order_undefined:[m
+[32m+[m[32m  "sem_binary BLt (SString s) SUndefined = SUndefined"[m
+[32m+[m[32m  "sem_binary BLt SUndefined (SString s) = SUndefined"[m
+[32m+[m[32m  by (simp_all add: sem_compare_def sem_num_compare_def)[m
+ [m
+ fun sem_select :: "sem_value list \<Rightarrow> (sem_value \<Rightarrow> sem_value) \<Rightarrow> sem_value list" where[m
+   "sem_select [] f = []"[m
+[1mdiff --git a/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/CollectionRealization.java b/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/CollectionRealization.java[m
+[1mindex d92c7329..e14dc901 100644[m
+[1m--- a/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/CollectionRealization.java[m
+[1m+++ b/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/CollectionRealization.java[m
+[36m@@ -25,7 +25,9 @@[m [mfinal class CollectionRealization {[m
+         CypherExpr anyMember = new QuantifiedPredicateExpression([m
+                 QuantifierKind.ANY, x, items, memberEq);[m
+         CypherExpr value = exclude ? new UnaryExpr(UnaryOp.NOT, anyMember) : anyMember;[m
+[31m-        return guarded(isBottom(src), OclType.BOOLEAN, value);[m
+[32m+[m[32m        // USE (StandardOperationsCollection): includes/excludes on an undefined[m
+[32m+[m[32m        // collection are false, not undefined.[m
+[32m+[m[32m        return defaultedWhenBottom(isBottom(src), OclType.BOOLEAN, new BooleanLiteral(false), value);[m
+     }[m
+ [m
+     /**[m
+[36m@@ -59,7 +61,11 @@[m [mfinal class CollectionRealization {[m
+                         new WhenThen(bottom, CypherArtifacts.bottomLiteral(OclType.BOOLEAN)),[m
+                         new WhenThen(decisive, CypherArtifacts.taggedScalar(OclType.BOOLEAN,[m
+                                 new BooleanLiteral(exists))),[m
+[31m-                        new WhenThen(anyBottom, CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),[m
+[32m+[m[32m                        // USE (ExpQuery.evalExistsOrForAll0) reads an undefined[m
+[32m+[m[32m                        // predicate as false: for forAll that is decisive, for[m
+[32m+[m[32m                        // exists the result is false as well.[m
+[32m+[m[32m                        new WhenThen(anyBottom, CypherArtifacts.taggedScalar(OclType.BOOLEAN,[m
+[32m+[m[32m                                new BooleanLiteral(false)))),[m
+                         CypherArtifacts.taggedScalar(OclType.BOOLEAN, new BooleanLiteral(!exists)));[m
+             });[m
+         });[m
+[1mdiff --git a/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/CypherArtifacts.java b/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/CypherArtifacts.java[m
+[1mindex a08e82de..396d508e 100644[m
+[1m--- a/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/CypherArtifacts.java[m
+[1m+++ b/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/CypherArtifacts.java[m
+[36m@@ -95,6 +95,16 @@[m [mpublic final class CypherArtifacts {[m
+                 taggedScalar(type, payload));[m
+     }[m
+ [m
+[32m+[m[32m    /**[m
+[32m+[m[32m     * USE operations that are total on an undefined source (includes, excludes,[m
+[32m+[m[32m     * count): the result is the defined value {@code onBottom} instead of bottom.[m
+[32m+[m[32m     */[m
+[32m+[m[32m    static CypherExpr defaultedWhenBottom(CypherExpr bottomCondition, OclType type,[m
+[32m+[m[32m                                          CypherExpr onBottom, CypherExpr payload) {[m
+[32m+[m[32m        return new CaseExpr(List.of(new WhenThen(bottomCondition, taggedScalar(type, onBottom))),[m
+[32m+[m[32m                taggedScalar(type, payload));[m
+[32m+[m[32m    }[m
+[32m+[m
+     /** True when either tagged operand is bottom. */[m
+     static CypherExpr anyBottom(CypherExpr left, CypherExpr right) {[m
+         return new BinaryExpr(BinaryOp.OR, isBottom(left), isBottom(right));[m
+[1mdiff --git a/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/ScalarRealization.java b/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/ScalarRealization.java[m
+[1mindex 53dab657..d5819cea 100644[m
+[1m--- a/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/ScalarRealization.java[m
+[1m+++ b/ocl2cypher/src/main/java/org/uet/dse/ocl2cypher/cypher/ScalarRealization.java[m
+[36m@@ -99,7 +99,8 @@[m [mfinal class ScalarRealization {[m
+                                        CypherExpr element) {[m
+         CypherExpr items = new PropertyAccess(source, CypherArtifacts.OCL_ITEMS);[m
+         CypherExpr count = countAtomic(items, element);[m
+[31m-        return guarded(isBottom(source), b.type, count);[m
+[32m+[m[32m        // USE (StandardOperationsCollection): count on an undefined collection is 0.[m
+[32m+[m[32m        return defaultedWhenBottom(isBottom(source), b.type, new IntegerLiteral(BigInteger.ZERO), count);[m
+     }[m
+ [m
+     CypherExpr realizeMembershipAll(CypherExpr left, CypherExpr right,[m
+[1mdiff --git a/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/core/CoreInterpreter.java b/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/core/CoreInterpreter.java[m
+[1mindex 9b8df6a9..7c564e4d 100644[m
+[1m--- a/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/core/CoreInterpreter.java[m
+[1m+++ b/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/core/CoreInterpreter.java[m
+[36m@@ -497,7 +497,7 @@[m [mpublic final class CoreInterpreter {[m
+             case BOOLEAN_IMPLIES -> Boolean3.implies(left, right);[m
+             case COLLECTION_COUNT -> {[m
+                 if (left instanceof OclValue.BottomValue) {[m
+[31m-                    yield new OclValue.BottomValue(OclType.INTEGER);[m
+[32m+[m[32m                    yield new OclValue.IntegerValue(java.math.BigInteger.ZERO);  // USE: count(undefined) = 0[m
+                 }[m
+                 OclValue.CollectionValue coll = (OclValue.CollectionValue) left;[m
+                 int c = coll instanceof OclValue.SetValue sv ? collCount(sv, right)[m
+[36m@@ -506,13 +506,14 @@[m [mpublic final class CoreInterpreter {[m
+             }[m
+             case COLLECTION_INCLUDES -> {[m
+                 if (left instanceof OclValue.BottomValue) {[m
+[31m-                    yield new OclValue.BottomValue(OclType.BOOLEAN);[m
+[32m+[m[32m                    yield Boolean3.FALSE;  // USE: includes on undefined = false[m
+                 }[m
+                 OclValue.CollectionValue coll = (OclValue.CollectionValue) left;[m
+                 yield occurs(coll, right) ? Boolean3.TRUE : Boolean3.FALSE;[m
+             }[m
+[31m-            case COLLECTION_EXCLUDES ->[m
+[31m-                    Boolean3.not(evalBinary(sm, sn, env,[m
+[32m+[m[32m            case COLLECTION_EXCLUDES -> left instanceof OclValue.BottomValue[m
+[32m+[m[32m                    ? Boolean3.FALSE  // USE: excludes on undefined = false[m
+[32m+[m[32m                    : Boolean3.not(evalBinary(sm, sn, env,[m
+                             new CoreExpr.Binary(b.span, CoreExpr.BinaryOp.COLLECTION_INCLUDES,[m
+                                     b.left, b.right, OclType.BOOLEAN)));[m
+             case COLLECTION_INCLUDES_ALL -> {[m
+[36m@@ -668,13 +669,16 @@[m [mpublic final class CoreInterpreter {[m
+                 if (occ == null) {[m
+                     return new OclValue.BottomValue(OclType.BOOLEAN);[m
+                 }[m
+[31m-                boolean hasBottom = false;[m
+                 for (OclValue o : occ) {[m
+                     Env child = env.child();[m
+                     child.bind(it.iterator, o);[m
+                     OclValue p = eval(sm, sn, child, it.body);[m
+[32m+[m[32m                    // USE (ExpQuery.evalExistsOrForAll0): an undefined[m
+[32m+[m[32m                    // predicate defaults to false for this occurrence.[m
+                     if (p instanceof OclValue.BottomValue) {[m
+[31m-                        hasBottom = true;[m
+[32m+[m[32m                        if (it.iteratorKind == CoreExpr.IteratorKind.FORALL) {[m
+[32m+[m[32m                            return Boolean3.FALSE;[m
+[32m+[m[32m                        }[m
+                     } else if (it.iteratorKind == CoreExpr.IteratorKind.EXISTS[m
+                             && Boolean3.boolOf((OclValue.BooleanValue) p)[m
+                             == OclValue.BooleanValue.Bool3.TRUE) {[m
+[36m@@ -685,10 +689,8 @@[m [mpublic final class CoreInterpreter {[m
+                         return Boolean3.FALSE;[m
+                     }[m
+                 }[m
+[31m-                if (it.iteratorKind == CoreExpr.IteratorKind.EXISTS) {[m
+[31m-                    return hasBottom ? new OclValue.BottomValue(OclType.BOOLEAN) : Boolean3.FALSE;[m
+[31m-                }[m
+[31m-                return hasBottom ? new OclValue.BottomValue(OclType.BOOLEAN) : Boolean3.TRUE;[m
+[32m+[m[32m                return it.iteratorKind == CoreExpr.IteratorKind.EXISTS[m
+[32m+[m[32m                        ? Boolean3.FALSE : Boolean3.TRUE;[m
+             }[m
+             case SELECT, REJECT -> {[m
+                 List<OclValue> occ = occ(sm, sn, env, it);[m
+[1mdiff --git a/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/qcyp/T6FoldTest.java b/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/qcyp/T6FoldTest.java[m
+[1mindex 4507d7cd..3ba9461a 100644[m
+[1m--- a/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/qcyp/T6FoldTest.java[m
+[1m+++ b/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/qcyp/T6FoldTest.java[m
+[36m@@ -78,11 +78,13 @@[m [mclass T6FoldTest {[m
+                     hasFalse |= predicate == 1;[m
+                     hasTrue |= predicate == 2;[m
+                 }[m
+[32m+[m[32m                // USE (ExpQuery.evalExistsOrForAll0): an undefined predicate[m
+[32m+[m[32m                // counts as false; only an undefined source gives bottom.[m
+                 int expected = wholeBottom[m
+                         ? 0[m
+                         : exists[m
+[31m-                                ? hasTrue ? 2 : hasBottom ? 0 : 1[m
+[31m-                                : hasFalse ? 1 : hasBottom ? 0 : 2;[m
+[32m+[m[32m                                ? hasTrue ? 2 : 1[m
+[32m+[m[32m                                : hasFalse || hasBottom ? 1 : 2;[m
+                 QNode.QExpr fold = exists[m
+                         ? new QNode.QExpr.Exists3(S, plan, X, predicates.get(mode))[m
+                         : new QNode.QExpr.ForAll3(S, plan, X, predicates.get(mode));[m
+[1mdiff --git a/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/runtime/OclOps.java b/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/runtime/OclOps.java[m
+[1mindex 9f7431a7..c272fef7 100644[m
+[1m--- a/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/runtime/OclOps.java[m
+[1m+++ b/ocl2cypher/src/test/java/org/uet/dse/ocl2cypher/runtime/OclOps.java[m
+[36m@@ -179,7 +179,7 @@[m [mpublic final class OclOps {[m
+ [m
+     public static OclValue count(OclValue coll, OclValue sought) {[m
+         if (coll instanceof OclValue.BottomValue) {[m
+[31m-            return new OclValue.BottomValue(OclType.INTEGER);[m
+[32m+[m[32m            return new OclValue.IntegerValue(BigInteger.ZERO);  // USE: count(undefined) = 0[m
+         }[m
+         int c = 0;[m
+         for (OclValue m : occurrences(coll)) {[m
+[36m@@ -217,14 +217,14 @@[m [mpublic final class OclOps {[m
+ [m
+     public static OclValue includes(OclValue coll, OclValue sought) {[m
+         if (coll instanceof OclValue.BottomValue) {[m
+[31m-            return new OclValue.BottomValue(OclType.BOOLEAN);[m
+[32m+[m[32m            return Boolean3.FALSE;  // USE: includes on undefined = false[m
+         }[m
+         return occurs(coll, sought) ? Boolean3.TRUE : Boolean3.FALSE;[m
+     }[m
+ [m
+     public static OclValue excludes(OclValue coll, OclValue sought) {[m
+         if (coll instanceof OclValue.BottomValue) {[m
+[31m-            return new OclValue.BottomValue(OclType.BOOLEAN);[m
+[32m+[m[32m            return Boolean3.FALSE;  // USE: excludes on undefined = false[m
+         }[m
+         return occurs(coll, sought) ? Boolean3.FALSE : Boolean3.TRUE;[m
+     }[m
+[36m@@ -289,32 +289,24 @@[m [mpublic final class OclOps {[m
+     }[m
+ [m
+     /** Three-valued fold helpers for exists/forAll over an occurrence list. */[m
+[32m+[m[32m    /** USE (ExpQuery.evalExistsOrForAll0): an undefined predicate counts as false. */[m
+     public static OclValue foldExists(List<OclValue> predicateResults) {[m
+[31m-        boolean hasBottom = false;[m
+         for (OclValue p : predicateResults) {[m
+[31m-            OclValue.BooleanValue.Bool3 b = Boolean3.boolOf(p);[m
+[31m-            if (b == OclValue.BooleanValue.Bool3.TRUE) {[m
+[32m+[m[32m            if (Boolean3.boolOf(p) == OclValue.BooleanValue.Bool3.TRUE) {[m
+                 return Boolean3.TRUE;[m
+             }[m
+[31m-            if (b == OclValue.BooleanValue.Bool3.BOTTOM) {[m
+[31m-                hasBottom = true;[m
+[31m-            }[m
+         }[m
+[31m-        return hasBottom ? new OclValue.BottomValue(OclType.BOOLEAN) : Boolean3.FALSE;[m
+[32m+[m[32m        return Boolean3.FALSE;[m
+     }[m
+ [m
+[32m+[m[32m    /** USE (ExpQuery.evalExistsOrForAll0): an undefined predicate counts as false. */[m
+     public static OclValue foldForAll(List<OclValue> predicateResults) {[m
+[31m-        boolean hasBottom = false;[m
+         for (OclValue p : predicateResults) {[m
+[31m-            OclValue.BooleanValue.Bool3 b = Boolean3.boolOf(p);[m
+[31m-            if (b == OclValue.BooleanValue.Bool3.FALSE) {[m
+[32m+[m[32m            if (Boolean3.boolOf(p) != OclValue.BooleanValue.Bool3.TRUE) {[m
+                 return Boolean3.FALSE;[m
+             }[m
+[31m-            if (b == OclValue.BooleanValue.Bool3.BOTTOM) {[m
+[31m-                hasBottom = true;[m
+[31m-            }[m
+         }[m
+[31m-        return hasBottom ? new OclValue.BottomValue(OclType.BOOLEAN) : Boolean3.TRUE;[m
+[32m+[m[32m        return Boolean3.TRUE;[m
+     }[m
+ [m
+     private static ExactReal decimal(OclValue v) {[m

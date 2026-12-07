@@ -8,11 +8,15 @@ text \<open>
   Compilation succeeds only across the complete admission boundary:
 
     1. M conforms to MM_Class;
-    2. every OCL invariant in M is well typed/resolvable against M and belongs
-       to the published supported_expr profile;
-    3. Sigma is a well-formed representation specification for M;
-    4. Front resolves the selected invariant;
-    5. lower_invariant generates the graph-query AST.
+    2. Sigma is a well-formed representation specification for M and the
+       builder supports every attribute of M;
+    3. Front resolves the selected invariant, i.e. the selected invariant is
+       well typed/resolvable against M and belongs to the supported_expr
+       profile (invariant_wf M I);
+    4. lower_invariant generates the graph-query AST.
+
+  Admission is per invariant: an unsupported invariant elsewhere in M does not
+  block compilation of a supported one.
 
   In particular, an OCL expression that merely parses but references the wrong
   attribute/role/class cannot be compiled.
@@ -21,7 +25,7 @@ text \<open>
 
 definition compiler_admissible :: "rep_spec \<Rightarrow> ocl_model \<Rightarrow> bool" where
   "compiler_admissible \<Sigma> M \<longleftrightarrow>
-     ocl_model_conforms M \<and>
+     model_conforms MM_Class M \<and>
      rep_spec_wf \<Sigma> M \<and>
      builder_supported_model M"
 
@@ -52,10 +56,8 @@ proof -
   from assms have "compiler_admissible \<Sigma> M"
     unfolding compile_invariant_def
     by (auto split: if_splits option.splits)
-  hence "ocl_model_conforms M"
-    unfolding compiler_admissible_def by blast
   then show ?thesis
-    using ocl_model_conforms_model by blast
+    unfolding compiler_admissible_def by blast
 qed
 
 lemma compile_success_rep_spec_wf:
@@ -206,8 +208,48 @@ proof -
     using ocl_model_conforms_invariant assms(1,4) by blast
   hence "\<exists>CI. front M I = Some CI"
     unfolding front_def by simp
+  moreover have "model_conforms MM_Class M"
+    using ocl_model_conforms_model assms(1) by blast
+  ultimately show ?thesis
+    using assms(2,3) unfolding compile_invariant_def compiler_admissible_def by auto
+qed
+
+text \<open>
+  Per-invariant totality: only the selected invariant has to be well formed
+  and supported; other invariants of M are irrelevant.
+\<close>
+
+lemma compile_total_on_wf_invariant:
+  assumes "model_conforms MM_Class M"
+      and "rep_spec_wf \<Sigma> M"
+      and "builder_supported_model M"
+      and "invariant_wf M I"
+  shows "\<exists>q. compile_invariant \<Sigma> M I = Some q"
+proof -
+  have "\<exists>CI. front M I = Some CI"
+    using assms(4) unfolding front_def by simp
   then show ?thesis
     using assms(1,2,3) unfolding compile_invariant_def compiler_admissible_def by auto
+qed
+
+lemma compile_succeeds_iff:
+  "(\<exists>q. compile_invariant \<Sigma> M I = Some q) \<longleftrightarrow>
+     model_conforms MM_Class M \<and> rep_spec_wf \<Sigma> M \<and>
+     builder_supported_model M \<and> invariant_wf M I"
+proof
+  assume "\<exists>q. compile_invariant \<Sigma> M I = Some q"
+  then obtain q where Q: "compile_invariant \<Sigma> M I = Some q" by blast
+  have A: "compiler_admissible \<Sigma> M"
+    using Q unfolding compile_invariant_def by (auto split: if_splits)
+  show "model_conforms MM_Class M \<and> rep_spec_wf \<Sigma> M \<and>
+        builder_supported_model M \<and> invariant_wf M I"
+    using A compile_success_invariant_wf[OF Q]
+    unfolding compiler_admissible_def by blast
+next
+  assume "model_conforms MM_Class M \<and> rep_spec_wf \<Sigma> M \<and>
+          builder_supported_model M \<and> invariant_wf M I"
+  then show "\<exists>q. compile_invariant \<Sigma> M I = Some q"
+    using compile_total_on_wf_invariant by blast
 qed
 
 definition generated_queries :: "rep_spec \<Rightarrow> ocl_model \<Rightarrow> graph_query set" where

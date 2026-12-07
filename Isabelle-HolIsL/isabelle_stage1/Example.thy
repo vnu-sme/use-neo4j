@@ -174,7 +174,7 @@ lemma example_invariant_well_typed:
   by (simp add: invariant_wf_def manager_salary_dominates_def
       navigation_resolves_def resolved_navigation_def attribute_resolves_def
       resolved_attribute_def employee_association_def manager_association_def
-      salary_attribute_def numeric_operands_def)
+      salary_attribute_def comparable_operands_def numeric_operands_def)
 
 lemma example_model_admissible:
   "ocl_model_conforms example_model"

@@ -179,7 +179,7 @@ public final class OclOps {
 
     public static OclValue count(OclValue coll, OclValue sought) {
         if (coll instanceof OclValue.BottomValue) {
-            return new OclValue.BottomValue(OclType.INTEGER);
+            return new OclValue.IntegerValue(BigInteger.ZERO);  // USE: count(undefined) = 0
         }
         int c = 0;
         for (OclValue m : occurrences(coll)) {
@@ -217,14 +217,14 @@ public final class OclOps {
 
     public static OclValue includes(OclValue coll, OclValue sought) {
         if (coll instanceof OclValue.BottomValue) {
-            return new OclValue.BottomValue(OclType.BOOLEAN);
+            return Boolean3.FALSE;  // USE: includes on undefined = false
         }
         return occurs(coll, sought) ? Boolean3.TRUE : Boolean3.FALSE;
     }
 
     public static OclValue excludes(OclValue coll, OclValue sought) {
         if (coll instanceof OclValue.BottomValue) {
-            return new OclValue.BottomValue(OclType.BOOLEAN);
+            return Boolean3.FALSE;  // USE: excludes on undefined = false
         }
         return occurs(coll, sought) ? Boolean3.FALSE : Boolean3.TRUE;
     }
@@ -289,32 +289,24 @@ public final class OclOps {
     }
 
     /** Three-valued fold helpers for exists/forAll over an occurrence list. */
+    /** USE (ExpQuery.evalExistsOrForAll0): an undefined predicate counts as false. */
     public static OclValue foldExists(List<OclValue> predicateResults) {
-        boolean hasBottom = false;
         for (OclValue p : predicateResults) {
-            OclValue.BooleanValue.Bool3 b = Boolean3.boolOf(p);
-            if (b == OclValue.BooleanValue.Bool3.TRUE) {
+            if (Boolean3.boolOf(p) == OclValue.BooleanValue.Bool3.TRUE) {
                 return Boolean3.TRUE;
             }
-            if (b == OclValue.BooleanValue.Bool3.BOTTOM) {
-                hasBottom = true;
-            }
         }
-        return hasBottom ? new OclValue.BottomValue(OclType.BOOLEAN) : Boolean3.FALSE;
+        return Boolean3.FALSE;
     }
 
+    /** USE (ExpQuery.evalExistsOrForAll0): an undefined predicate counts as false. */
     public static OclValue foldForAll(List<OclValue> predicateResults) {
-        boolean hasBottom = false;
         for (OclValue p : predicateResults) {
-            OclValue.BooleanValue.Bool3 b = Boolean3.boolOf(p);
-            if (b == OclValue.BooleanValue.Bool3.FALSE) {
+            if (Boolean3.boolOf(p) != OclValue.BooleanValue.Bool3.TRUE) {
                 return Boolean3.FALSE;
             }
-            if (b == OclValue.BooleanValue.Bool3.BOTTOM) {
-                hasBottom = true;
-            }
         }
-        return hasBottom ? new OclValue.BottomValue(OclType.BOOLEAN) : Boolean3.TRUE;
+        return Boolean3.TRUE;
     }
 
     private static ExactReal decimal(OclValue v) {

@@ -16,3 +16,24 @@ session UML_OCL_Graph_Verification = HOL +
     OclCypherCorrectness
     Example
     OclSourceExamples
+
+session UML_OCL_Graph_Verification_Independent in independent = UML_OCL_Graph_Verification +
+  description "Strengthened correctness: the source side reads the UML snapshot directly (no Sigma, no build)."
+  theories
+    IndependentSource
+    IndependentExample
+
+session UML_OCL_Graph_Verification_Cypher in cypher = UML_OCL_Graph_Verification_Independent +
+  description "Cypher semantics with null and the tagged (Java-style) realization of OCL into Cypher."
+  sessions
+    "HOL-Library"
+  theories
+    CypherNull
+    TaggedRealization
+    TaggedValues
+    TaggedOperators
+    TaggedGraph
+    TaggedCorrectness
+    TaggedEndToEnd
+    JavaRules
+    TaggedExample

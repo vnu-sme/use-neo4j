@@ -95,6 +95,16 @@ public final class CypherArtifacts {
                 taggedScalar(type, payload));
     }
 
+    /**
+     * USE operations that are total on an undefined source (includes, excludes,
+     * count): the result is the defined value {@code onBottom} instead of bottom.
+     */
+    static CypherExpr defaultedWhenBottom(CypherExpr bottomCondition, OclType type,
+                                          CypherExpr onBottom, CypherExpr payload) {
+        return new CaseExpr(List.of(new WhenThen(bottomCondition, taggedScalar(type, onBottom))),
+                taggedScalar(type, payload));
+    }
+
     /** True when either tagged operand is bottom. */
     static CypherExpr anyBottom(CypherExpr left, CypherExpr right) {
         return new BinaryExpr(BinaryOp.OR, isBottom(left), isBottom(right));

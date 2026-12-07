@@ -67,6 +67,27 @@ definition sem_num_compare ::
         (Some x, Some y) \<Rightarrow> SBool (f x y)
       | _ \<Rightarrow> SUndefined)"
 
+text \<open>
+  String ordering is lexicographic on character codes, as in USE (Java
+  String.compareTo) for the characters representable by HOL char.  A proper
+  prefix is smaller than the longer string.  That the Neo4j backend orders
+  strings the same way is an assumption about the backend, not proved here.
+\<close>
+
+fun ocl_str_less :: "string \<Rightarrow> string \<Rightarrow> bool" where
+  "ocl_str_less [] ys = (ys \<noteq> [])"
+| "ocl_str_less (x#xs) [] = False"
+| "ocl_str_less (x#xs) (y#ys) =
+     ((of_char x :: nat) < of_char y \<or> (x = y \<and> ocl_str_less xs ys))"
+
+definition sem_compare ::
+  "(real \<Rightarrow> real \<Rightarrow> bool) \<Rightarrow> (string \<Rightarrow> string \<Rightarrow> bool) \<Rightarrow>
+   sem_value \<Rightarrow> sem_value \<Rightarrow> sem_value" where
+  "sem_compare f g a b =
+     (case (a, b) of
+        (SString x, SString y) \<Rightarrow> SBool (g x y)
+      | _ \<Rightarrow> sem_num_compare f a b)"
+
 definition sem_num_arith ::
   "(int \<Rightarrow> int \<Rightarrow> int) \<Rightarrow>
    (real \<Rightarrow> real \<Rightarrow> real) \<Rightarrow>
@@ -157,13 +178,13 @@ primrec sem_binary :: "ocl_binop \<Rightarrow> sem_value \<Rightarrow> sem_value
      (case a of SCollection xs \<Rightarrow> SBool (sem_occurrences xs b = 0)
       | _ \<Rightarrow> SBool False)"
 | "sem_binary BLt a b =
-     sem_num_compare (\<lambda>x y. x < y) a b"
+     sem_compare (\<lambda>x y. x < y) (\<lambda>x y. ocl_str_less x y) a b"
 | "sem_binary BLe a b =
-     sem_num_compare (\<lambda>x y. x \<le> y) a b"
+     sem_compare (\<lambda>x y. x \<le> y) (\<lambda>x y. \<not> ocl_str_less y x) a b"
 | "sem_binary BGt a b =
-     sem_num_compare (\<lambda>x y. x > y) a b"
+     sem_compare (\<lambda>x y. x > y) (\<lambda>x y. ocl_str_less y x) a b"
 | "sem_binary BGe a b =
-     sem_num_compare (\<lambda>x y. x \<ge> y) a b"
+     sem_compare (\<lambda>x y. x \<ge> y) (\<lambda>x y. \<not> ocl_str_less x y) a b"
 | "sem_binary BAdd a b =
      sem_num_arith (\<lambda>x y. x + y) (\<lambda>x y. x + y) a b"
 | "sem_binary BSub a b =
@@ -235,7 +256,19 @@ lemma bag_equality_counts_duplicates:
 
 lemma mixed_numeric_order:
   "sem_binary BLt (SInt 2) (SReal 3) = SBool True"
-  by (simp add: sem_num_compare_def)
+  by (simp add: sem_compare_def sem_num_compare_def)
+
+lemma string_order_lexicographic:
+  "sem_binary BLt (SString ''abc'') (SString ''abd'') = SBool True"
+  "sem_binary BLt (SString ''ab'') (SString ''abc'') = SBool True"
+  "sem_binary BGe (SString ''b'') (SString ''abc'') = SBool True"
+  "sem_binary BLe (SString ''abc'') (SString ''abc'') = SBool True"
+  by (simp_all add: sem_compare_def)
+
+lemma string_order_undefined:
+  "sem_binary BLt (SString s) SUndefined = SUndefined"
+  "sem_binary BLt SUndefined (SString s) = SUndefined"
+  by (simp_all add: sem_compare_def sem_num_compare_def)
 
 fun sem_select :: "sem_value list \<Rightarrow> (sem_value \<Rightarrow> sem_value) \<Rightarrow> sem_value list" where
   "sem_select [] f = []"

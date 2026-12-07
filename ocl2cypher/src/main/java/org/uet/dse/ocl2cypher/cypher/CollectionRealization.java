@@ -25,7 +25,9 @@ final class CollectionRealization {
         CypherExpr anyMember = new QuantifiedPredicateExpression(
                 QuantifierKind.ANY, x, items, memberEq);
         CypherExpr value = exclude ? new UnaryExpr(UnaryOp.NOT, anyMember) : anyMember;
-        return guarded(isBottom(src), OclType.BOOLEAN, value);
+        // USE (StandardOperationsCollection): includes/excludes on an undefined
+        // collection are false, not undefined.
+        return defaultedWhenBottom(isBottom(src), OclType.BOOLEAN, new BooleanLiteral(false), value);
     }
 
     /**
@@ -59,7 +61,11 @@ final class CollectionRealization {
                         new WhenThen(bottom, CypherArtifacts.bottomLiteral(OclType.BOOLEAN)),
                         new WhenThen(decisive, CypherArtifacts.taggedScalar(OclType.BOOLEAN,
                                 new BooleanLiteral(exists))),
-                        new WhenThen(anyBottom, CypherArtifacts.bottomLiteral(OclType.BOOLEAN))),
+                        // USE (ExpQuery.evalExistsOrForAll0) reads an undefined
+                        // predicate as false: for forAll that is decisive, for
+                        // exists the result is false as well.
+                        new WhenThen(anyBottom, CypherArtifacts.taggedScalar(OclType.BOOLEAN,
+                                new BooleanLiteral(false)))),
                         CypherArtifacts.taggedScalar(OclType.BOOLEAN, new BooleanLiteral(!exists)));
             });
         });

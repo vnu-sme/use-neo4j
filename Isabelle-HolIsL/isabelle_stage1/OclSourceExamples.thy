@@ -25,7 +25,7 @@ lemma source_filtered_sum_negative_duplicates:
   "eval_ocl M C source_test_types A N X s
      (source_test_values [SInt (-2), SInt (-2), SInt 3]) source_filtered_sum = SInt (-2)"
   by (simp add: source_test_types_def source_test_values_def source_filtered_sum_def
-      ocl_eval_collection_def sem_num_compare_def sem_num_arith_def)
+      ocl_eval_collection_def sem_compare_def sem_num_compare_def sem_num_arith_def)
 
 lemma source_filtered_sum_resolved_value:
   "eval_core A N X s (source_test_values [SInt (-2), SInt (-2), SInt 3])

@@ -99,7 +99,8 @@ final class ScalarRealization {
                                        CypherExpr element) {
         CypherExpr items = new PropertyAccess(source, CypherArtifacts.OCL_ITEMS);
         CypherExpr count = countAtomic(items, element);
-        return guarded(isBottom(source), b.type, count);
+        // USE (StandardOperationsCollection): count on an undefined collection is 0.
+        return defaultedWhenBottom(isBottom(source), b.type, new IntegerLiteral(BigInteger.ZERO), count);
     }
 
     CypherExpr realizeMembershipAll(CypherExpr left, CypherExpr right,

@@ -370,7 +370,7 @@ text \<open>
   supported_expr is the single profile predicate used for compilation claims.
   infer_type remains the ordinary model-dependent type checker; this predicate
   additionally excludes constructors or operand domains for which the current
-  semantic layer is intentionally incomplete (Real sum and String ordering).
+  semantic layer is intentionally incomplete (Real sum).
 \<close>
 
 definition numeric_operands ::
@@ -379,6 +379,12 @@ definition numeric_operands ::
      (case (infer_type M C \<Gamma> a, infer_type M C \<Gamma> b) of
         (Some ta, Some tb) \<Rightarrow> numeric_result ta tb \<noteq> None
       | _ \<Rightarrow> False)"
+
+definition comparable_operands ::
+  "ocl_model \<Rightarrow> cname \<Rightarrow> type_env \<Rightarrow> ocl_expr \<Rightarrow> ocl_expr \<Rightarrow> bool" where
+  "comparable_operands M C \<Gamma> a b =
+     (numeric_operands M C \<Gamma> a b \<or>
+      (infer_type M C \<Gamma> a = Some OTString \<and> infer_type M C \<Gamma> b = Some OTString))"
 
 fun supported_expr ::
   "ocl_model \<Rightarrow> cname \<Rightarrow> type_env \<Rightarrow> ocl_expr \<Rightarrow> bool" where
@@ -430,10 +436,10 @@ fun supported_expr ::
 | "supported_expr M C \<Gamma> (OBinary op a b) =
      (supported_expr M C \<Gamma> a \<and> supported_expr M C \<Gamma> b \<and>
       (case op of
-         BLt \<Rightarrow> numeric_operands M C \<Gamma> a b
-       | BLe \<Rightarrow> numeric_operands M C \<Gamma> a b
-       | BGt \<Rightarrow> numeric_operands M C \<Gamma> a b
-       | BGe \<Rightarrow> numeric_operands M C \<Gamma> a b
+         BLt \<Rightarrow> comparable_operands M C \<Gamma> a b
+       | BLe \<Rightarrow> comparable_operands M C \<Gamma> a b
+       | BGt \<Rightarrow> comparable_operands M C \<Gamma> a b
+       | BGe \<Rightarrow> comparable_operands M C \<Gamma> a b
        | BAdd \<Rightarrow> numeric_operands M C \<Gamma> a b
        | BSub \<Rightarrow> numeric_operands M C \<Gamma> a b
        | BMul \<Rightarrow> numeric_operands M C \<Gamma> a b
@@ -489,7 +495,12 @@ lemma unsupported_sum_real:
 lemma real_comparison_supported:
   "supported_expr M C \<Gamma> (OBinary BLt (OReal 2) (OReal 3)) \<and>
    infer_type M C \<Gamma> (OBinary BLt (OReal 2) (OReal 3)) = Some OTBool"
-  by (simp add: numeric_operands_def)
+  by (simp add: comparable_operands_def numeric_operands_def)
+
+lemma string_comparison_supported:
+  "supported_expr M C \<Gamma> (OBinary BLt (OString ''a'') (OString ''b'')) \<and>
+   infer_type M C \<Gamma> (OBinary BLt (OString ''a'') (OString ''b'')) = Some OTBool"
+  by (simp add: comparable_operands_def)
 
 lemma mixed_real_arithmetic_supported:
   "supported_expr M C \<Gamma> (OBinary BAdd (OInt 2) (OReal 3)) \<and>
