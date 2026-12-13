@@ -1,0 +1,29 @@
+session OCL_Cypher_Foundations in foundations = "HOL-Library" +
+  description "UML class diagram and object diagram, OCL (syntax, typing, semantics on the object diagram),
+    property graphs."
+  options [document = false, timeout = 900]
+  theories
+    Base
+    ClassModel
+    ObjectModel
+    OclSyntax
+    OclSemantics
+    PropertyGraph
+
+session OCL_Cypher_Formal = OCL_Cypher_Foundations +
+  description "Cypher core with its own table semantics, the UML-to-graph encoding,
+    the OCL-to-Cypher translation rules and their end-to-end correctness."
+  options [document = false, timeout = 900]
+  theories
+    CypherSyntax
+    CypherSemantics
+    CypherRefinement
+    GraphEncoding
+    Translation
+    Simulation
+    OperatorRules
+    NavigationRule
+    Correctness
+    QueryWellFormed
+    QueryCorrectness
+    Examples

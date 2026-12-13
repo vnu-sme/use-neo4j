@@ -1,0 +1,11 @@
+session OCL_Cypher_Tests = OCL_Cypher_Formal +
+  description "Conformance tests of the formal development against a running Neo4j.
+    Test-only printers turn the abstract syntax produced by the verified compiler
+    into Cypher text; the expected results come from the formal semantics."
+  options [document = false, timeout = 900]
+  theories
+    Printer
+    UnitTests
+    TestModel
+    States
+    Dump

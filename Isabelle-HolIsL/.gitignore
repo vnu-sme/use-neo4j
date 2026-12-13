@@ -9,6 +9,8 @@
 # Formal Isabelle/HOL sources.
 !/isabelle_stage1/
 !/isabelle_stage1/**
+!/isabelle_stage2/
+!/isabelle_stage2/**
 
 # Paper and USE model inputs.
 !/usemodel/
@@ -40,3 +42,7 @@
 /isabelle_stage1/log/
 /isabelle_stage1/output/
 /isabelle_stage1/document/
+/isabelle_stage2/heaps/
+/isabelle_stage2/log/
+/isabelle_stage2/output/
+/isabelle_stage2/document/
